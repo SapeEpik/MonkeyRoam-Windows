@@ -75,10 +75,28 @@ fn live_cut_paste() {
     fs::write(src.join(file), b"original").unwrap();
     let ctx = Context::default();
     let mut app = App::start(&ctx, vec![HOME.into()], true);
+    let wait = |app: &mut App| {
+        let start = Instant::now();
+        while app.navigation.clip_pending {
+            // The async clipboard worker may synchronously notify the previous
+            // owner (including this very HWND). Keep dispatching like winit.
+            unsafe {
+                let mut message = MSG::default();
+                while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
+                    let _ = TranslateMessage(&message);
+                    DispatchMessageW(&message);
+                }
+            }
+            app.process(&ctx);
+            assert!(start.elapsed() < std::time::Duration::from_secs(5));
+            thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
     for replaced in [true, false] {
         app.tabs[0].arrive(src.clone(), Nav::Open, list(&src).unwrap());
         app.tabs[0].selected.insert(0);
         app.act(Action::Cut, &ctx);
+        wait(&mut app);
         assert_eq!(unsafe { GetClipboardOwner() }.ok(), Some(owner.0));
         assert!(app.cut.is_some(), "{}", app.notice);
         assert_eq!(shell::paste_paths().unwrap(), [src.join(file)]);
@@ -87,6 +105,7 @@ fn live_cut_paste() {
         }
         app.tabs[0].arrive(dst.clone(), Nav::Open, list(&dst).unwrap());
         app.act(Action::Paste, &ctx);
+        wait(&mut app);
         let Some(Change::Transfer(paths, to, mode, _)) =
             app.dialog.as_ref().and_then(|d| d.op.as_ref())
         else {

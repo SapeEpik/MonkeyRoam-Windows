@@ -6,26 +6,24 @@
   <p><a href="index.html">Website source</a> · <a href="#build-from-source">Build from source</a> · <a href="#keyboard-shortcuts">Keyboard shortcuts</a> · <a href="privacy.txt">Privacy</a> · <a href="https://github.com/SapeEpik/MonkeyRoam-Windows/issues">Report an issue</a></p>
 </div>
 
-## Previous release | Orbit 0.12.6
+## MonkeyRoam 0.18.0 · Private preview
 
-MonkeyRoam is the new name for Orbit. The screenshots show the development build. The downloads below are from the previous release. Repository access is required while this project is private.
+The Microsoft Store edition is in certification. The [GitHub releases](https://github.com/SapeEpik/MonkeyRoam-Windows/releases) page lists drafts for maintainers. Drafts are excluded from automatic updates. See the [release notes and verification steps](RELEASE.md).
 
 | Windows | x64 · Intel and AMD | ARM64 · Windows on Arm |
 | --- | --- | --- |
-| **Installer** | [Orbit-setup.exe](https://github.com/SapeEpik/MonkeyRoam-Windows/releases/download/v0.12.6/Orbit-setup.exe) | [Orbit-arm64-setup.exe](https://github.com/SapeEpik/MonkeyRoam-Windows/releases/download/v0.12.6/Orbit-arm64-setup.exe) |
-| **Portable** | [Orbit.exe](https://github.com/SapeEpik/MonkeyRoam-Windows/releases/download/v0.12.6/Orbit.exe) | [Orbit-arm64.exe](https://github.com/SapeEpik/MonkeyRoam-Windows/releases/download/v0.12.6/Orbit-arm64.exe) |
+| Installer | `Orbit-setup.exe` | `Orbit-arm64-setup.exe` |
+| Portable | `Orbit.exe` | `Orbit-arm64.exe` |
 
-Choose **Installer** for a Start menu shortcut or **Portable** to run the app directly. Both editions save preferences locally. If you’re unsure, check **Settings → System → About → System type** in Windows.
-
-These builds are signed with Terminal Monkey’s private code-signing certificate. Windows may show a SmartScreen warning. Installing the certificate is optional and affects all users of the PC. You can decline it and still use MonkeyRoam and its signed updates.
-
-[SHA-256 checksums](https://github.com/SapeEpik/MonkeyRoam-Windows/releases/download/v0.12.6/SHA256SUMS.txt) · [Privacy](https://github.com/SapeEpik/MonkeyRoam-Windows/blob/main/privacy.txt) · [Report a problem](https://github.com/SapeEpik/MonkeyRoam-Windows/issues/new)
-
-[Release notes and verification instructions](https://github.com/SapeEpik/MonkeyRoam-Windows/releases/tag/v0.12.6) · Windows 10 version 2004 or later and Windows 11
+The GitHub filenames preserve updater compatibility. Check **Settings → System → About → System type** to identify your architecture. The installer adds a Start menu shortcut. The portable app runs from a writable folder. Both keep your local preferences.
 
 ![MonkeyRoam Home showing favorites, cloud locations and drive usage](images/preview.png)
 
 ## A quick tour
+
+- **Open archives in tabs.** Browse ZIP, 7z, TAR and RAR. Save changes to supported ZIPs with a backup.
+- **Browse portable devices.** Unlock your phone and allow file transfer to preview media or import photos.
+- **Customize Home.** Group favorites, reorder sections and choose Horizon or MonkeyHome.
 
 - **Work in two folders.** Split the window, compare folders, link pane navigation and save your tabs as a workspace.
 - **Find files across drives.** Choose local folders, drives or network shares to index. Filter results by path or type. Check folder sizes and find large files in Drive Properties.
@@ -34,11 +32,11 @@ These builds are signed with Terminal Monkey’s private code-signing certificat
 - **Connect storage.** Browse synced cloud folders, Windows shares, SFTP, WebDAV and FTP. Use encrypted connections when available.
 - **Make it yours.** Change the accent, font, scale, background and list density in Settings.
 
-| Indexed search | Preview and file details |
+| Indexed search | Quick Look |
 | --- | --- |
-| ![Search by name, location and type](images/indexed.png) | ![Text preview and file properties](images/info.png) |
-| **Grid view** | **Command palette** |
-| ![Music folder in grid view](images/folder-views.png) | ![Command palette showing actions and shortcuts](images/commands.png) |
+| ![Search by name, location and type](images/indexed.png) | ![Image preview](images/info.png) |
+| **Archives** | **Command palette** |
+| ![Archive contents](images/archives.png) | ![Command palette showing actions and shortcuts](images/commands.png) |
 
 ## Keyboard shortcuts
 
@@ -78,7 +76,7 @@ MonkeyRoam keeps its search index on your PC. It stores names, paths, sizes and 
 
 ## Build from source
 
-The [Rust source](src/main.rs) is based on Orbit 0.12.6. This branch points to the renamed repository. See the [license](LICENSE) and [branding policy](TRADEMARK.md). The updater verifies signed releases, but cannot fetch private releases anonymously.
+The [Rust source](src/main.rs) targets 0.18.0 and uses this repository for updates.
 
 On Windows, install stable Rust with the MSVC toolchain, Visual Studio Build Tools with **Desktop development with C++**, and the Windows SDK. Run these commands in a Developer PowerShell window.
 

@@ -37,7 +37,13 @@ impl Tab {
         if !std::mem::take(&mut self.jump.reveal) {
             return None;
         }
-        self.visible.iter().position(|i| self.selected.contains(i))
+        self.cursor
+            .filter(|&pos| {
+                self.visible
+                    .get(pos)
+                    .is_some_and(|i| self.selected.contains(i))
+            })
+            .or_else(|| self.visible.iter().position(|i| self.selected.contains(i)))
     }
     pub fn typeahead(&mut self, ctx: &Context) -> bool {
         if self.home()

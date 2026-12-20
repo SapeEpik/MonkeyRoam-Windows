@@ -4,13 +4,20 @@ Alt+Right  Go forward
 Alt+Up  Parent folder
 Ctrl+L  Focus address bar
 F5  Refresh folder
+F6  Focus files or switch panes
+Page Up / Page Down  Move through files by page
 Ctrl+Shift+M  Network locations
 Ctrl+Shift+B  Manage favorites
 
 Tabs and panes
 Ctrl+T  New tab
+Ctrl+Shift+T  Reopen closed tab
+Ctrl+Alt+T  Duplicate tab
+Ctrl+Tab  Next tab
+Ctrl+Shift+Tab  Previous tab
 Ctrl+W  Close tab
 Ctrl+Enter  Open selected folder in a new tab
+Ctrl+Shift+Enter  Open folder in a background tab
 Ctrl+Click  Open drive in a new tab
 Ctrl+D  Toggle split view
 Ctrl+Shift+D  Compare folders
@@ -23,6 +30,7 @@ Ctrl+Shift+R  Batch rename
 Alt+Enter  Properties
 Delete  Move to Recycle Bin
 Shift+Delete  Delete permanently after confirmation
+Shift+Escape  Delete permanently after confirmation
 
 Clipboard and Shelf
 Ctrl+C  Copy

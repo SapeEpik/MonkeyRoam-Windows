@@ -78,7 +78,10 @@ impl Kind {
             ),
             Self::Audio => matches!(ext, "mp3" | "aac" | "m4a" | "wav" | "flac" | "opus" | "ogg"),
             Self::Video => matches!(ext, "mp4" | "mkv" | "avi" | "mov" | "webm" | "wmv"),
-            Self::Archives => matches!(ext, "zip" | "7z" | "rar" | "tar" | "gz" | "bz2" | "xz"),
+            Self::Archives => matches!(
+                ext,
+                "zip" | "7z" | "rar" | "tar" | "tgz" | "gz" | "bz2" | "xz"
+            ),
         }
     }
 }
@@ -495,7 +498,7 @@ impl Search {
             ui.separator();
             ui.horizontal_wrapped(|ui| {
                 if self.worker.is_some() {
-                    ui.spinner();
+                    crate::progress::busy(ui);
                 }
                 ui.add(egui::Label::new(RichText::new(&self.status).strong()).truncate())
                     .on_hover_text(&self.status);
@@ -511,6 +514,7 @@ impl Search {
                 .max_height((ctx.screen_rect().height() - 270.).clamp(110., 370.))
                 .auto_shrink([false, false])
                 .show_rows(ui, 46., self.hits.len(), |ui, range| {
+                    let terms = [self.fields.name.trim().to_lowercase()];
                     for i in range {
                         let hit = &self.hits[i];
                         ui.allocate_ui(egui::vec2(ui.available_width(), 46.), |ui| {
@@ -539,12 +543,24 @@ impl Search {
                                     };
                                     let date = hit.date.map(|d| d.to_string()).unwrap_or_default();
                                     ui.add(
-                                        egui::Label::new(
-                                            RichText::new(format!(
-                                                "{name}    ·    {info}    {date}"
-                                            ))
-                                            .strong(),
-                                        )
+                                        egui::Label::new({
+                                            let font = egui::FontId::proportional(14.);
+                                            let mut job = crate::matches::job(
+                                                &name,
+                                                &terms,
+                                                font.clone(),
+                                                ui.visuals().strong_text_color(),
+                                            );
+                                            job.append(
+                                                &format!("    ·    {info}    {date}"),
+                                                0.,
+                                                egui::TextFormat::simple(
+                                                    font,
+                                                    ui.visuals().text_color(),
+                                                ),
+                                            );
+                                            job
+                                        })
                                         .truncate(),
                                     );
                                     ui.add(

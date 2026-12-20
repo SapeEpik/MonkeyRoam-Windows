@@ -37,13 +37,20 @@ enum State {
 pub(crate) struct Tree {
     nodes: HashMap<PathBuf, State>,
     workers: Arc<AtomicUsize>,
+    closing: HashMap<PathBuf, Vec<PathBuf>>,
 }
 impl Tree {
     pub(crate) fn toggle(&mut self, path: &Path, ctx: &Context, demo: bool) {
         if self.nodes.contains_key(path) {
+            self.closing.retain(|p, _| !p.starts_with(path));
+            if let Some(State::Ready(Ok(items), limit)) = self.nodes.get(path) {
+                self.closing
+                    .insert(path.to_owned(), items[..items.len().min(*limit)].to_vec());
+            }
             self.nodes.retain(|p, _| !p.starts_with(path));
             return;
         }
+        self.closing.remove(path);
         let state = if demo {
             let names = if path.parent().is_none() {
                 vec!["Books", "Documents", "Games", "Music", "Studio"]
@@ -82,17 +89,7 @@ impl Tree {
                 format!("{hint} {}", path.display()),
             )
         });
-        symbol(
-            ui,
-            r.center(),
-            if open { "\u{e70d}" } else { "\u{e76c}" },
-            12.,
-            if b.hovered() {
-                accent()
-            } else {
-                horizon::navigation_icon(muted())
-            },
-        );
+        sidebar::chevron(ui, &b, open);
         if b.clicked() {
             self.toggle(path, ui.ctx(), demo)
         }
@@ -104,7 +101,108 @@ impl Tree {
         selected: &Path,
         demo: bool,
         level: usize,
+        tint: C,
     ) -> Option<Action> {
+        let open = self.nodes.contains_key(root);
+        let id = ui.id().with(("subfolders", root));
+        let progress = if horizon::favorite_glass::motion(ui.ctx(), ui.input(|i| i.time)) {
+            ui.ctx().animate_bool_with_time(id, open, 0.24)
+        } else {
+            f32::from(open)
+        };
+        if !open && progress <= 0. {
+            self.closing.remove(root);
+            return None;
+        }
+        let visible = if open {
+            self.visible(ui, root)?
+        } else {
+            (self.closing.get(root)?.clone(), false)
+        };
+        let (paths, more) = visible;
+        let area = ui.available_rect_before_wrap();
+        let mut child = ui.new_child(egui::UiBuilder::new().id_salt(id).max_rect(area));
+        if progress < 1. || !open {
+            let height = ui
+                .data(|d| d.get_temp::<f32>(id))
+                .unwrap_or(paths.len() as f32 * 32.);
+            let mut clip = child.clip_rect();
+            clip.max.y = clip.bottom().min(area.top() + height * progress);
+            child.set_clip_rect(clip);
+            child.disable();
+        }
+        let mut action = None;
+        let indent = 16. * level.min(5) as f32;
+        for path in paths {
+            let ui = &mut child;
+            let (_, r) = ui.allocate_space(vec2(ui.available_width() - 5., 26.));
+            let x = r.left() + indent;
+            let arrow = Rect::from_center_size(pos2(x + 10., r.center().y), vec2(20., r.height()));
+            let name = Rect::from_min_max(pos2(arrow.right(), r.top()), r.max);
+            let b = ui
+                .interact(name, ui.id().with(("open", &path)), Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(path.display().to_string());
+            let title = path.file_name().unwrap_or_default().to_string_lossy();
+            b.widget_info(|| {
+                egui::WidgetInfo::selected(
+                    egui::WidgetType::Button,
+                    ui.is_enabled(),
+                    selected == path,
+                    title.as_ref(),
+                )
+            });
+            let lift = sidebar::plate(ui, &b, r, tint, selected == path);
+            if level < 48 && open {
+                self.arrow(ui, arrow, &path, demo);
+            }
+            let center = name.left_center() + vec2(11., lift);
+            if demo || !crate::thumbs::folders::paint(ui, &path, center, 16.) {
+                sidebar::Glyph::Folder.paint(ui, center, 15., tint, 0.);
+            }
+            layouts::caption(
+                ui,
+                Rect::from_min_max(name.min + vec2(27., 0.), name.max),
+                &title,
+                false,
+                13.,
+                ink(),
+            );
+            if ui.is_enabled() {
+                pointer::target(&b, &path);
+                if b.clicked() {
+                    action = Some(if ui.input(|i| i.modifiers.ctrl) {
+                        Action::DriveTab(path.clone())
+                    } else {
+                        Action::Open(path.clone())
+                    });
+                }
+            }
+            if open && level < 48 {
+                if let Some(a) = self.rows(ui, &path, selected, demo, level + 1, tint) {
+                    action = Some(a);
+                }
+            }
+        }
+        if more && child.small_button("Show more folders").clicked() {
+            if let Some(State::Ready(_, n)) = self.nodes.get_mut(root) {
+                *n += 50;
+            }
+        }
+        let mut bounds = child.min_rect();
+        if open {
+            ui.data_mut(|d| d.insert_temp(id, bounds.height()));
+        }
+        bounds.set_height(bounds.height() * progress);
+        child.painter().vline(
+            bounds.left() + indent - 4.,
+            bounds.y_range(),
+            (1., tint.gamma_multiply(0.20)),
+        );
+        ui.advance_cursor_after_rect(bounds);
+        action
+    }
+    fn visible(&mut self, ui: &mut Ui, root: &Path) -> Option<(Vec<PathBuf>, bool)> {
         let state = self.nodes.get_mut(root)?;
         if let State::Loading(rx, start) = state {
             let result = match rx.try_recv() {
@@ -135,55 +233,7 @@ impl Tree {
         };
         let more = dirs.len() > *limit;
         let visible = dirs[..dirs.len().min(*limit)].to_vec();
-        let mut action = None;
-        for path in visible {
-            let (_, r) = ui.allocate_space(vec2(ui.available_width() - 5., 29.));
-            let x = r.left() + 16. * level.min(5) as f32;
-            let arrow = Rect::from_center_size(pos2(x + 10., r.center().y), vec2(20., r.height()));
-            let name = Rect::from_min_max(pos2(arrow.right(), r.top()), r.max);
-            let b = ui
-                .interact(name, ui.id().with(("open", &path)), Sense::click())
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text(path.display().to_string());
-            if b.hovered() || selected == path {
-                glass(ui, r, selected == path)
-            }
-            if level < 48 {
-                self.arrow(ui, arrow, &path, demo)
-            }
-            symbol(
-                ui,
-                name.left_center() + vec2(11., 0.),
-                "\u{e8b7}",
-                16.,
-                C::GOLD,
-            );
-            ui.painter()
-                .with_clip_rect(ui.clip_rect().intersect(name))
-                .text(
-                    name.left_center() + vec2(27., 0.),
-                    Align2::LEFT_CENTER,
-                    path.file_name().unwrap_or_default().to_string_lossy(),
-                    FontId::proportional(14.),
-                    ink(),
-                );
-            if b.clicked() {
-                action = Some(if ui.input(|i| i.modifiers.ctrl) {
-                    Action::DriveTab(path.clone())
-                } else {
-                    Action::Open(path.clone())
-                })
-            }
-            if let Some(a) = self.rows(ui, &path, selected, demo, level + 1) {
-                action = Some(a)
-            }
-        }
-        if more && ui.small_button("Show more folders").clicked() {
-            if let Some(State::Ready(_, n)) = self.nodes.get_mut(root) {
-                *n += 50
-            }
-        }
-        action
+        Some((visible, more))
     }
 }
 #[cfg(test)]
@@ -206,7 +256,7 @@ mod tests {
                 |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
                         ui.set_width(215.);
-                        action = tree.rows(ui, root, root, true, 1);
+                        action = tree.rows(ui, root, root, true, 1, accent());
                     });
                 },
             );

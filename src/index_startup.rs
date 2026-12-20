@@ -13,11 +13,16 @@ fn path() -> io::Result<PathBuf> {
             .map_err(io::Error::other)?;
         let folder = PathBuf::from(std::ffi::OsString::from_wide(p.as_wide()));
         CoTaskMemFree(Some(p.0.cast()));
-        Ok(folder.join("Orbit Indexer.lnk"))
+        let legacy = folder.join("Orbit Indexer.lnk");
+        Ok(if legacy.try_exists()? {
+            legacy
+        } else {
+            folder.join("MonkeyRoam Indexer.lnk")
+        })
     }
 }
 pub(super) fn enabled() -> bool {
-    path().is_ok_and(|p| p.is_file())
+    !crate::STORE_BUILD && path().is_ok_and(|p| p.is_file())
 }
 
 fn change(file: PathBuf, exe: PathBuf, on: bool) -> io::Result<()> {
@@ -47,10 +52,13 @@ fn change(file: PathBuf, exe: PathBuf, on: bool) -> io::Result<()> {
                     String::from_utf16_lossy(v.split(|x| *x == 0).next().unwrap_or_default())
                 };
                 if value(&args) != "--index-worker"
-                    || value(&description) != "Orbit background indexer"
+                    || !matches!(
+                        value(&description).as_str(),
+                        "Orbit background indexer" | "MonkeyRoam background indexer"
+                    )
                 {
                     return Err(io::Error::other(
-                        "A different shortcut occupies Orbit Indexer.lnk. It was left unchanged.",
+                        "A different shortcut occupies the indexer startup path. It was left unchanged.",
                     ));
                 }
                 if !on {
@@ -63,7 +71,7 @@ fn change(file: PathBuf, exe: PathBuf, on: bool) -> io::Result<()> {
                     .map_err(io::Error::other)?;
                 link.SetArguments(w!("--index-worker"))
                     .map_err(io::Error::other)?;
-                link.SetDescription(w!("Orbit background indexer"))
+                link.SetDescription(w!("MonkeyRoam background indexer"))
                     .map_err(io::Error::other)?;
                 let saved: IPersistFile = link.cast().map_err(io::Error::other)?;
                 saved
@@ -79,11 +87,20 @@ fn change(file: PathBuf, exe: PathBuf, on: bool) -> io::Result<()> {
     .map_err(|_| io::Error::other("Could not manage Windows startup"))?
 }
 pub(super) fn set(on: bool) -> io::Result<()> {
+    if crate::STORE_BUILD {
+        return if on {
+            Err(io::Error::other(
+                "Startup shortcuts are unavailable in the Store edition",
+            ))
+        } else {
+            Ok(())
+        };
+    }
     change(path()?, std::env::current_exe()?, on)
 }
 pub(crate) fn enable() -> io::Result<()> {
     if !worker::Settings::read(&worker::base())?.enabled {
-        return Err(io::Error::other("Select locations in Orbit first"));
+        return Err(io::Error::other("Select locations in MonkeyRoam first"));
     }
     set(true)
 }

@@ -155,6 +155,60 @@ fn mount_picker_browses_and_confirms_inside_orbit() {
 }
 
 #[test]
+fn shift_escape_reviews_files_and_folders_without_deleting() {
+    for directory in [false, true] {
+        let w = World::new();
+        let p = if directory {
+            w.folder("keep")
+        } else {
+            w.file("keep.txt")
+        };
+        let (mut a, ctx) = keyboard_setup(&w);
+        a.demo = false;
+        keyboard_frame(&mut a, &ctx, vec![key_event(Key::Escape, true)]);
+        let dialog = a.dialog.as_ref().unwrap();
+        assert!(dialog.detail.contains("cannot be undone"));
+        assert!(matches!(
+            dialog.op,
+            Some(Change::CheckingDelete(_) | Change::Permanent(_))
+        ));
+        let mut release = key_event(Key::Escape, true);
+        if let Event::Key { pressed, .. } = &mut release {
+            *pressed = false;
+        }
+        keyboard_frame(&mut a, &ctx, vec![release]);
+        assert!(a.dialog.is_some() && p.exists());
+        keyboard_frame(&mut a, &ctx, vec![key_event(Key::Escape, false)]);
+        assert!(a.dialog.is_none() && p.exists());
+    }
+}
+#[test]
+fn windows_shift_delete_cut_event_requires_review() {
+    for layout in [0, 2] {
+        let w = World::new();
+        let p = w.file("keep.txt");
+        let (mut a, ctx) = keyboard_setup(&w);
+        a.tabs[0].layout = layout;
+        a.demo = false;
+        keyboard_frame(&mut a, &ctx, vec![]);
+        let _ = ctx.run(
+            egui::RawInput {
+                modifiers: egui::Modifiers::SHIFT,
+                events: vec![Event::Cut],
+                ..Default::default()
+            },
+            |ctx| a.draw(ctx),
+        );
+        assert!(matches!(
+            a.dialog.as_ref().and_then(|d| d.op.as_ref()),
+            Some(Change::CheckingDelete(_) | Change::Permanent(_))
+        ));
+        assert!(a.cut.is_none());
+        keyboard_frame(&mut a, &ctx, vec![key_event(Key::Escape, false)]);
+        assert!(p.exists() && a.dialog.is_none());
+    }
+}
+#[test]
 fn keyboard_permanent_requires_confirmation_and_preserves_recycle() {
     let w = World::new();
     let p = w.file("keep.txt");
@@ -205,7 +259,10 @@ fn permanent_removes_selected_tree_and_file_only() {
     );
     let plan = reviewed(&tab);
     assert!(file.exists() && folder.exists());
-    plan.execute().unwrap();
+    let done = std::cell::Cell::new(0);
+    assert_eq!(plan.len(), 2);
+    plan.execute_progress(|| done.set(done.get() + 1)).unwrap();
+    assert_eq!(done.get(), 2);
     assert!(!file.exists() && !folder.exists());
     assert_eq!(fs::read(keep).unwrap(), b"orbit");
 }
@@ -574,6 +631,23 @@ fn create_and_rename() {
     assert_eq!(fs::read(w.0.join("two/café.txt")).unwrap(), b"orbit");
 }
 #[test]
+fn case_only_rename_keeps_contents() {
+    let w = World::new();
+    Change::Rename(w.file("lower.txt"))
+        .execute("LOWER.txt")
+        .unwrap();
+    assert_eq!(
+        fs::read_dir(&w.0)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .file_name(),
+        "LOWER.txt"
+    );
+    assert_eq!(fs::read(w.0.join("LOWER.txt")).unwrap(), b"orbit");
+}
+#[test]
 fn no_replace() {
     let w = World::new();
     let p = w.file("a");
@@ -733,8 +807,13 @@ fn stale_messages() {
     let ctx = Context::default();
     let mut a = app(&ctx);
     a.tabs[0].pending = Some(99);
-    a.tx.send(Msg::Listed(98, "wrong".into(), Nav::Open, Ok(vec![])))
-        .unwrap();
+    a.tx.send(Msg::Listed(
+        98,
+        "wrong".into(),
+        Nav::Open,
+        Ok(vec![].into()),
+    ))
+    .unwrap();
     a.tx.send(Msg::Viewed(
         30,
         Ok(Preview::Text("old".into())),
@@ -816,7 +895,7 @@ fn settings_round_trip() {
     let p = w.file("tabs.txt");
     let paths = vec![PathBuf::from(HOME), w.folder("東京")];
     let tabs = paths.iter().cloned().map(Tab::new).collect::<Vec<_>>();
-    save_tabs(&p, &tabs).unwrap();
+    save_tabs(&p, &tabs, &[0], 0).unwrap();
     assert_eq!(restore(&fs::read_to_string(p).unwrap()), paths);
 }
 #[test]
@@ -1516,11 +1595,11 @@ fn external_changes_refresh_without_stealing_edits() {
     assert_eq!(a.tabs[0].address, "unfinished edit");
     let revision = a.tabs[0].revision;
     a.tabs[0].scan = Some(321);
-    a.snapshot(321, list(&w.0).map(Some));
+    a.snapshot(321, list(&w.0).map(|r| Some(r.into())));
     assert_eq!(a.tabs[0].revision, revision);
     a.tabs[0].scan = Some(322);
     a.go(0, HOME.into(), Nav::Open, &ctx);
-    a.snapshot(322, list(&w.0).map(Some));
+    a.snapshot(322, list(&w.0).map(|r| Some(r.into())));
     assert!(a.tabs[0].home() && a.tabs[0].rows.is_empty());
 }
 #[test]
@@ -1546,7 +1625,7 @@ fn same_minute_same_size_update_invalidates_preview() {
     let next = list(&w.0).unwrap();
     assert_eq!(a.tabs[0].rows[0].date, next[0].date);
     a.tabs[0].scan = Some(321);
-    a.snapshot(321, Ok(Some(next)));
+    a.snapshot(321, Ok(Some(next.into())));
     assert!(a.tabs[0].revision > before);
     assert_eq!(a.tabs[0].paths(), [file]);
 }
@@ -1618,4 +1697,353 @@ fn background_picker_previews_and_cancels() {
     assert_eq!(a.wallpaper.path, Some(path));
     picker::click(&ctx, |ctx| a.appearance_ui(ctx), "Cancel");
     assert!(a.wallpaper.path.is_none());
+}
+
+#[test]
+#[ignore = "Creates and removes a disposable file under MR_TEST_ROOT in a live Windows sync provider"]
+fn cloud_provider_round_trip() {
+    use std::time::Duration;
+    use windows::core::PCWSTR;
+    use windows::Win32::Storage::{CloudFilters::*, FileSystem::*};
+    let root = PathBuf::from(std::env::var_os("MR_TEST_ROOT").unwrap());
+    assert!(root.is_absolute() && root.is_dir());
+    let roots = cloud::discover();
+    assert!(cloud::contains(&roots, &root), "not discovered by app");
+    let dir = root.join(format!(
+        "MonkeyRoam-test-{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("probe.txt");
+    struct Cleanup(PathBuf);
+    impl Cleanup {
+        fn clean(&self) -> std::io::Result<()> {
+            if self.0.try_exists()? {
+                fs::remove_file(&self.0)?;
+            }
+            let dir = self.0.parent().unwrap();
+            // OneDrive sets the read-only attribute on synced folders.
+            if fs::read_dir(dir)?.next().is_none() {
+                let mut perms = fs::metadata(dir)?.permissions();
+                if perms.readonly() {
+                    // Only the Windows read-only bit on our empty test directory changes.
+                    #[cfg(windows)]
+                    #[allow(clippy::permissions_set_readonly_false)]
+                    perms.set_readonly(false);
+                    fs::set_permissions(dir, perms)?;
+                }
+            }
+            fs::remove_dir(dir)
+        }
+    }
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            if let Err(e) = self.clean() {
+                eprintln!("Cloud fixture cleanup failed: {e}");
+            }
+        }
+    }
+    let guard = Cleanup(path.clone());
+    let ctx = Context::default();
+    let mut a = app(&ctx);
+    let mut t = Tab::new(dir.clone());
+    t.arrive(dir.clone(), Nav::Initial, list(&dir).unwrap());
+    a.tabs[0] = t;
+    let data = format!("MonkeyRoam live sync test {:?}", SystemTime::now());
+    fs::write(&path, data.as_bytes()).unwrap();
+    let paths = std::slice::from_ref(&path);
+    assert!(cloud::eligible(&roots, paths));
+    let probe = || unsafe {
+        let _mode = crate::cloud::expose_placeholders();
+        let mut f = WIN32_FIND_DATAW::default();
+        let name = transfer::file_path(&path);
+        let h = FindFirstFileW(PCWSTR(name.as_ptr()), &mut f).unwrap();
+        let _ = FindClose(h);
+        let s = CfGetPlaceholderStateFromAttributeTag(f.dwFileAttributes, f.dwReserved0).0;
+        (f.dwFileAttributes, s)
+    };
+    for phase in 0..3 {
+        if phase > 0 {
+            cloud::set_availability(paths, phase == 1).unwrap();
+            a.tx.send(Msg::CloudChanged(vec![dir.clone()])).unwrap();
+        }
+        let start = Instant::now();
+        let mut last = None;
+        loop {
+            a.process(&ctx);
+            a.poll_folders(&ctx);
+            let (attrs, s) = probe();
+            let state = cloud::state(attrs);
+            let shown = a.tabs[0]
+                .rows
+                .iter()
+                .find(|r| r.path == path)
+                .map(|r| r.availability);
+            if last != Some((attrs, s, shown)) {
+                println!(
+                    "phase {phase} {:?} attrs {attrs:x} flags {s:x} view {shown:?}",
+                    start.elapsed()
+                );
+                last = Some((attrs, s, shown));
+            }
+            if cloud::placeholder(&path)
+                && s != u32::MAX
+                && s & CF_PLACEHOLDER_STATE_IN_SYNC.0 != 0
+                && Some(state) == shown
+                && match phase {
+                    0 => true,
+                    1 => state == cloud::State::Pinned,
+                    _ => state == cloud::State::Online,
+                }
+            {
+                break;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(60),
+                "phase {phase} timeout"
+            );
+            thread::sleep(Duration::from_millis(200));
+        }
+    }
+    assert_eq!(fs::read(&path).unwrap(), data.as_bytes());
+    println!("rehydrated bytes verified");
+    fs::remove_file(&path).unwrap();
+    let start = Instant::now();
+    while a.tabs[0].rows.iter().any(|r| r.path == path) {
+        a.poll_folders(&ctx);
+        a.process(&ctx);
+        assert!(start.elapsed() < Duration::from_secs(10));
+        thread::sleep(Duration::from_millis(100));
+    }
+    drop(guard);
+    assert!(!dir.try_exists().unwrap());
+}
+
+fn settle_tabs(app: &mut App, ctx: &Context) {
+    let start = Instant::now();
+    while app.tabs.iter().any(|t| t.pending.is_some()) {
+        assert!(start.elapsed().as_secs() < 8);
+        app.process(ctx);
+        thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+#[test]
+fn pinned_order_split_and_reopen() {
+    let ctx = Context::default();
+    let w = World::new();
+    let item = w.file("data");
+    let mut a = app(&ctx);
+    a.tabs.push(w.tab());
+    a.panes = vec![0, 1];
+    a.active = 1;
+    a.tabs[1].select(0, false, false);
+    a.tabs[1].position.scroll = 124.;
+    a.act(Action::PinTab(1), &ctx);
+    assert_eq!(a.panes, [1, 0]);
+    a.act(Action::Close(0), &ctx);
+    assert_eq!(a.tabs.len(), 2);
+    a.act(Action::Duplicate(0), &ctx);
+    settle_tabs(&mut a, &ctx);
+    assert_eq!(a.tabs[2].paths(), std::slice::from_ref(&item));
+    assert!(!a.tabs[2].position.pinned);
+    a.act(Action::MoveTab(2, 0), &ctx);
+    assert_eq!(a.panes, [2, 1]);
+    a.act(Action::Close(1), &ctx);
+    a.act(Action::Reopen, &ctx);
+    settle_tabs(&mut a, &ctx);
+    assert_eq!(a.tabs[2].paths(), [item]);
+    assert_eq!(a.tabs[2].position.scroll, 124.);
+}
+#[test]
+fn session_restores_split_and_surviving_selections_by_path() {
+    let ctx = Context::default();
+    let w = World::new();
+    let item = w.file("selected");
+    let removed = w.file("gone");
+    let mut tabs = vec![w.tab(), Tab::new(HOME.into())];
+    tabs[0].position.pinned = true;
+    tabs[0].position.scroll = 422.;
+    tabs[0].selected.extend([0, 1]);
+    let data = navigation::encode(&tabs, &[1, 0], 1).unwrap();
+    fs::remove_file(removed).unwrap();
+    w.file("different");
+    let mut a = App::start_session(&ctx, restore(&data), true, &data);
+    settle_tabs(&mut a, &ctx);
+    assert_eq!(a.panes, [1, 0]);
+    assert_eq!(a.active, 1);
+    assert!(a.tabs[0].position.pinned);
+    assert_eq!(a.tabs[0].paths(), [item]);
+    assert_eq!(a.tabs[0].position.scroll, 422.);
+    a.restore_positions(r#"{"panes":[99],"active":0,"positions":[]}"#);
+    assert_eq!(a.panes, [1, 0]);
+}
+#[test]
+fn refresh_both_panes_and_reject_stale_clipboard_target() {
+    let ctx = Context::default();
+    let w = World::new();
+    let mut a = app(&ctx);
+    a.tabs = vec![w.tab(), w.tab()];
+    a.panes = vec![0, 1];
+    let file = w.file("item");
+    a.act(Action::Refresh, &ctx);
+    assert!(a.tabs.iter().all(|t| t.pending.is_some()));
+    settle_tabs(&mut a, &ctx);
+    assert!(a.tabs.iter().all(|t| t.rows[0].path == file));
+    a.clip_finish(Ok(navigation::ClipResult::Read(
+        shell::clipboard_sequence(),
+        vec![file],
+        w.0.clone(),
+        1,
+        w.0.clone(),
+    )));
+    assert!(a.dialog.is_none());
+}
+#[test]
+fn drag_dwell_preserves_source_and_never_starts_transfer() {
+    let ctx = Context::default();
+    let w = World::new();
+    let folder = w.folder("target");
+    let item = w.file("data");
+    let mut a = app(&ctx);
+    a.tabs[0] = w.tab();
+    let i = a.tabs[0].rows.iter().position(|r| r.path == item).unwrap();
+    a.tabs[0].selected.insert(i);
+    a.drag = Some((0, vec![item.clone()]));
+    let hit = navigation::Hover::Folder(0, folder.clone());
+    a.spring_open(Some(hit.clone()), &ctx);
+    assert_eq!(a.tabs.len(), 1);
+    a.navigation.spring.as_mut().unwrap().1 -= std::time::Duration::from_secs(1);
+    a.spring_open(Some(hit), &ctx);
+    settle_tabs(&mut a, &ctx);
+    assert_eq!(a.panes, [1]);
+    assert_eq!(a.tabs[1].at, folder);
+    assert_eq!(a.tabs[0].paths(), [item]);
+    assert!(a.jobs.is_empty() && a.dialog.is_none());
+}
+
+#[test]
+fn keyboard_tabs_and_range() {
+    let w = World::new();
+    for file in ["a", "b", "c"] {
+        w.file(file);
+    }
+    let (mut a, ctx) = keyboard_setup(&w);
+    keyboard_frame(&mut a, &ctx, vec![]);
+    keyboard_frame(&mut a, &ctx, vec![key_event(Key::ArrowDown, false)]);
+    assert_eq!(a.tabs[0].paths(), [w.0.join("b")]);
+    let ctrl = |key, shift| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers {
+            ctrl: true,
+            shift,
+            ..Default::default()
+        },
+    };
+    let mut key = |key, shift| {
+        let _ = ctx.run(
+            egui::RawInput {
+                modifiers: egui::Modifiers {
+                    ctrl: true,
+                    shift,
+                    ..Default::default()
+                },
+                events: vec![ctrl(key, shift)],
+                ..Default::default()
+            },
+            |ctx| a.draw(ctx),
+        );
+    };
+    key(Key::T, false);
+    key(Key::Tab, false);
+    assert_eq!(a.panes, [0]);
+    assert_eq!(a.tabs.len(), 2);
+}
+
+#[test]
+fn pending_details_does_not_consume_scroll_position() {
+    let ctx = Context::default();
+    view::theme(&ctx);
+    let mut a = app(&ctx);
+    a.tabs[0] = Tab::new(r"C:\Loading".into());
+    a.tabs[0].pending = Some(42);
+    a.tabs[0].position.scroll = 620.;
+    keyboard_frame(&mut a, &ctx, vec![]);
+    assert_eq!(a.tabs[0].position.scroll, 620.);
+}
+
+#[test]
+fn restored_history_background_tabs_and_accessible_selection() {
+    let ctx = Context::default();
+    let w = World::new();
+    view::theme(&ctx);
+    let folder = w.folder("DisplayFolder");
+    w.file("HiddenByFilter.txt");
+    let mut tab = w.tab();
+    tab.back.push(HOME.into());
+    tab.forward.push(folder.clone());
+    tab.query = "Display".into();
+    let encoded = navigation::encode(&[tab], &[0], 0).unwrap();
+    let mut a = App::start_session(&ctx, restore(&encoded), true, &encoded);
+    settle_tabs(&mut a, &ctx);
+    assert_eq!(a.tabs[0].visible.len(), 1);
+    assert_eq!(a.tabs[0].back, [PathBuf::from(HOME)]);
+    assert_eq!(a.tabs[0].forward.as_slice(), std::slice::from_ref(&folder));
+    a.tabs[0].select(0, false, false);
+    a.act(Action::BackgroundTab, &ctx);
+    assert_eq!(a.panes, [0]);
+    assert_eq!(a.tabs[1].at, folder);
+    assert_eq!(a.tabs[1].revision, 0);
+    ctx.enable_accesskit();
+    let output = ctx.run(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1220., 780.),
+            )),
+            ..Default::default()
+        },
+        |ctx| a.draw(ctx),
+    );
+    let tree = output.platform_output.accesskit_update.unwrap();
+    assert!(tree.nodes.iter().any(|(_, node)| node
+        .label()
+        .is_some_and(|s| s.contains("DisplayFolder"))
+        && node.is_selected() == Some(true)));
+    assert!(tree
+        .nodes
+        .iter()
+        .any(|(_, node)| node.live() == Some(egui::accesskit::Live::Polite)));
+}
+
+#[test]
+fn background_tab_shortcut_and_pane_focus() {
+    let w = World::new();
+    let folder = w.folder("Other");
+    let (mut a, ctx) = keyboard_setup(&w);
+    let modifiers = egui::Modifiers::CTRL | egui::Modifiers::SHIFT;
+    let _ = ctx.run(
+        egui::RawInput {
+            modifiers,
+            events: vec![Event::Key {
+                key: Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            }],
+            ..Default::default()
+        },
+        |ctx| a.draw(ctx),
+    );
+    assert_eq!(a.panes, [0]);
+    assert_eq!(a.tabs[1].at, folder);
+    a.panes.push(1);
+    keyboard_frame(&mut a, &ctx, vec![key_event(Key::F6, false)]);
+    assert_eq!(a.active, 1);
 }

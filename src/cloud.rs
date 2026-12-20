@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Windows sync roots and metadata-only availability hints.
-use std::{
-    os::windows::ffi::OsStrExt,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 use windows::{core::PCWSTR, Win32::Storage::FileSystem::*};
 
 #[derive(Debug, Clone)]
@@ -40,9 +37,34 @@ pub fn state(attrs: u32) -> State {
         State::Local
     }
 }
+
+// Windows can hide Cloud Files attributes from desktop processes.
+// Restore the exact previous mode on this thread, even on early return.
+#[link(name = "ntdll")]
+extern "system" {
+    fn RtlSetThreadPlaceholderCompatibilityMode(mode: i8) -> i8;
+}
+pub(crate) struct PlaceholderView(i8, std::marker::PhantomData<*mut ()>);
+impl Drop for PlaceholderView {
+    fn drop(&mut self) {
+        if self.0 >= 0 {
+            unsafe {
+                RtlSetThreadPlaceholderCompatibilityMode(self.0);
+            }
+        }
+    }
+}
+pub(crate) fn expose_placeholders() -> PlaceholderView {
+    const EXPOSE: i8 = 2;
+    PlaceholderView(
+        unsafe { RtlSetThreadPlaceholderCompatibilityMode(EXPOSE) },
+        std::marker::PhantomData,
+    )
+}
 // Permit only the Windows cloud reparse tag family, never junctions or symbolic links.
 pub fn placeholder(path: &Path) -> bool {
-    let wide: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+    let _mode = crate::cloud::expose_placeholders();
+    let wide = crate::transfer::file_path(path);
     unsafe {
         let mut entry = WIN32_FIND_DATAW::default();
         let Ok(h) = FindFirstFileW(PCWSTR(wide.as_ptr()), &mut entry) else {
@@ -61,12 +83,13 @@ pub fn eligible(roots: &[Root], paths: &[PathBuf]) -> bool {
 
 /// Only signal pin intent to the provider. Never remove the local file manually.
 pub fn set_availability(paths: &[PathBuf], keep: bool) -> Result<(), String> {
+    let _mode = crate::cloud::expose_placeholders();
     use windows::Win32::Storage::CloudFilters::*;
     if paths.is_empty() || paths.iter().any(|p| !placeholder(p)) {
         return Err("Choose cloud placeholders supported by Windows Files On-Demand.".into());
     }
     for (count, path) in paths.iter().enumerate() {
-        let wide: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+        let wide = crate::transfer::file_path(path);
         let directory = std::fs::symlink_metadata(path)
             .map_err(|e| e.to_string())?
             .is_dir();

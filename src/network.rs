@@ -457,7 +457,7 @@ impl App {
             add=ui.button("＋ Add network location").clicked();
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{close=ui.button("Close").clicked();});
         });
-        ui.label("Use trusted SMB shares. Windows handles sign-in. Orbit checks saved locations in the background.");
+        ui.label("Use trusted SMB shares. Windows handles sign-in. The app checks saved locations in the background.");
         ui.add_enabled_ui(!net.blocked,|ui|{
             ui.horizontal(|ui|{
                 ui.add(egui::TextEdit::singleline(&mut net.name).hint_text("Location name").desired_width(170.).char_limit(64));

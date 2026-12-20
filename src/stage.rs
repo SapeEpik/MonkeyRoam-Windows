@@ -147,6 +147,56 @@ impl Stage {
             .push(entry);
         Ok(())
     }
+    // SMB can reject a directory rename while a child handle is closing.
+    // Retry only a known denial of this staged copy. Never replay a move,
+    // a disconnect with unknown outcome, or a rename over a late arrival.
+    pub(super) fn publish_copy(
+        &self,
+        payload: &Path,
+        target: &Path,
+        c: &super::Control,
+        mut publish: impl FnMut() -> io::Result<()>,
+    ) -> io::Result<()> {
+        let mut delays = [25, 50, 100, 150].into_iter();
+        loop {
+            let error = match super::publication_result(publish(), target, c) {
+                Ok(()) => return Ok(()),
+                Err(e) => e,
+            };
+            if !matches!(error.raw_os_error(), Some(5 | 32 | 33))
+                || !super::parallel::remote(target)
+            {
+                return Err(error);
+            }
+            let Some(delay) = delays.next() else {
+                return Err(error);
+            };
+            c.check()?;
+            std::thread::sleep(Duration::from_millis(delay));
+            c.check()?;
+            if !matches!(fs::symlink_metadata(target),Err(e) if e.kind()==io::ErrorKind::NotFound) {
+                return Err(error);
+            }
+            // The skeleton is recorded before any child or file worker.
+            let expected = self.journal.lock().ok().and_then(|entries| {
+                entries
+                    .first()
+                    .filter(|e| e.path == payload && e.stamp.is_none())
+                    .map(|e| e.id)
+            });
+            let Some(id) = expected else {
+                return Err(error);
+            };
+            let Ok(handle) = pin_dir(payload) else {
+                return Err(error);
+            };
+            if identity(handle.as_raw_handle()) != Some(id) {
+                return Err(error);
+            }
+            drop(handle);
+            c.check()?;
+        }
+    }
     pub fn finish(&mut self, committed: bool) -> io::Result<()> {
         let Some(pin) = self.pin.take() else {
             return Ok(());

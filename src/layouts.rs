@@ -3,6 +3,8 @@
 //! thumbnails never reflow the grid or shift a selection under the pointer.
 use super::*;
 
+#[path = "miller.rs"]
+pub(super) mod miller;
 struct Geometry {
     mode: usize,
     lanes: usize,
@@ -129,11 +131,21 @@ pub(super) fn glyph(row: &FileRow) -> (&'static str, C) {
     }
 }
 pub(super) fn caption(ui: &Ui, box_: Rect, text: &str, center: bool, size: f32, tint: C) {
+    filtered_caption(ui, box_, text, center, size, tint, &[]);
+}
+pub(super) fn filtered_caption(
+    ui: &Ui,
+    box_: Rect,
+    text: &str,
+    center: bool,
+    size: f32,
+    tint: C,
+    terms: &[String],
+) {
     if box_.width() < 6. {
         return;
     }
-    let mut job =
-        egui::text::LayoutJob::simple_singleline(text.to_owned(), FontId::proportional(size), tint);
+    let mut job = crate::matches::job(text, terms, FontId::proportional(size), tint);
     job.wrap.max_width = box_.width();
     job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;
@@ -151,7 +163,15 @@ pub(super) fn caption(ui: &Ui, box_: Rect, text: &str, center: bool, size: f32, 
             tint,
         );
 }
-fn paint(ui: &Ui, row: &FileRow, r: Rect, mode: usize, selected: bool, hover: bool) {
+fn paint(
+    ui: &Ui,
+    row: &FileRow,
+    r: Rect,
+    mode: usize,
+    selected: bool,
+    hover: bool,
+    terms: &[String],
+) {
     let tile = matches!(mode, 2 | 4);
     let p = ui.painter();
     if tile {
@@ -193,13 +213,19 @@ fn paint(ui: &Ui, row: &FileRow, r: Rect, mode: usize, selected: bool, hover: bo
         )
     };
     let album = tile && crate::music::supports(&row.kind);
-    let texture = if (album
+    let texture = if (crate::devices::virtual_path(&row.path)
+        || row.dir
+        || album
         || symbol_name == "\u{eb9f}"
         || row.kind == "LNK"
         || crate::media::video(&row.kind))
         && ui.is_rect_visible(image)
     {
-        crate::thumbs::get(ui.ctx(), row)
+        if crate::devices::virtual_path(&row.path) {
+            crate::devices::thumbnail(ui.ctx(), row)
+        } else {
+            crate::thumbs::get(ui.ctx(), row)
+        }
     } else {
         None
     };
@@ -270,14 +296,14 @@ fn paint(ui: &Ui, row: &FileRow, r: Rect, mode: usize, selected: bool, hover: bo
     }
     if tile {
         let area = Rect::from_min_max(pos2(r.left() + 6., r.bottom() - 30.), r.max - vec2(6., 3.));
-        caption(ui, area, &row.name, true, 13.5, ink());
+        filtered_caption(ui, area, &row.name, true, 13.5, ink(), terms);
     } else {
         let show_size = mode == 1 && r.width() > 320. && !row.dir;
         let name = Rect::from_min_max(
             r.min + vec2(33., 0.),
             r.max - vec2(if show_size { 96. } else { 5. }, 0.),
         );
-        caption(ui, name, &row.name, false, 14., ink());
+        filtered_caption(ui, name, &row.name, false, 14., ink(), terms);
         if show_size {
             caption(
                 ui,
@@ -308,15 +334,19 @@ pub(super) fn listing(
         });
         return None;
     }
-    let geometry = Geometry::new(t.layout, ui.available_size(), t.tile_size);
-    let mut scroll = if t.layout == 3 {
-        egui::ScrollArea::horizontal()
+    let terms = [t.query.to_lowercase()];
+    let local_column = t.layout == 3 && !crate::devices::virtual_path(&t.at);
+    let mode = if local_column { 1 } else { t.layout };
+    let geometry = Geometry::new(mode, ui.available_size(), t.tile_size);
+    t.lanes = geometry.lanes;
+    let mut scroll = if mode == 3 {
+        egui::ScrollArea::horizontal().horizontal_scroll_offset(t.position.scroll)
     } else {
-        egui::ScrollArea::vertical()
+        egui::ScrollArea::vertical().vertical_scroll_offset(t.position.scroll)
     };
     if let Some(index) = t.reveal_match() {
         let offset = geometry.cell(index).center().to_vec2() - ui.available_size() * 0.5;
-        scroll = if t.layout == 3 {
+        scroll = if mode == 3 {
             scroll.horizontal_scroll_offset(offset.x.max(0.))
         } else {
             scroll.vertical_scroll_offset(offset.y.max(0.))
@@ -324,7 +354,7 @@ pub(super) fn listing(
     }
     let mut action = None;
     let bounds = ui.available_rect_before_wrap();
-    scroll
+    let output = scroll
         .drag_to_scroll(false)
         .id_salt(("files", id, t.layout, &t.at, &t.query))
         .auto_shrink([false, false])
@@ -344,7 +374,11 @@ pub(super) fn listing(
                     m.hit(t, r, pos);
                 }
                 if t.rows[idx].dir {
-                    pointer::target(&response, &t.rows[idx].path);
+                    if local_column {
+                        pointer::column_target(&response, &t.rows[idx].path);
+                    } else {
+                        pointer::target(&response, &t.rows[idx].path);
+                    }
                 }
                 if response.clicked()
                     || ((response.secondary_clicked() || starting) && !t.selected.contains(&idx))
@@ -355,7 +389,12 @@ pub(super) fn listing(
                 if starting {
                     *drag = Some((id, t.paths()));
                 }
-                if response.double_clicked() {
+                if response.double_clicked()
+                    || (local_column
+                        && t.rows[idx].dir
+                        && response.clicked()
+                        && ui.input(|i| i.modifiers.is_none()))
+                {
                     action = Some(Action::Open(t.rows[idx].path.clone()));
                 }
                 if response.secondary_clicked() {
@@ -370,6 +409,7 @@ pub(super) fn listing(
                     t.layout,
                     t.selected.contains(&idx),
                     response.hovered(),
+                    &terms,
                 );
                 if marquee.is_none() && drag.is_none() {
                     response.on_hover_text(&t.rows[idx].name);
@@ -379,6 +419,18 @@ pub(super) fn listing(
                 m.paint(ui, t.selected.len());
             }
         });
+    let horizontal = mode == 3;
+    t.position.scroll = pointer::offset(
+        ui,
+        output.inner_rect,
+        if horizontal {
+            output.state.offset.x
+        } else {
+            output.state.offset.y
+        },
+        horizontal,
+        drag.is_some(),
+    );
     action
 }
 
@@ -417,6 +469,7 @@ mod tests {
                         mode,
                         false,
                         false,
+                        &[],
                     );
                 });
             });

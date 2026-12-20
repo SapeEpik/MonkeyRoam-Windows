@@ -54,15 +54,36 @@ fn mixed_monitor_scaling_preserves_layout_and_hit_targets() {
             };
             draw(&mut app, vec![]);
             let frame = draw(&mut app, vec![]);
-            let first = bounds(&frame, "\u{e72b}", screen);
+            // The navigation toolbar uses the exported outline textures. Locate
+            // their actual painted bounds to exercise the same physical hit targets.
+            let glyph = |name: &str| {
+                let key = egui::Id::new(("explorer-glyph", name));
+                let texture = ctx
+                    .data(|d| d.get_temp::<egui::TextureHandle>(key))
+                    .unwrap_or_else(|| panic!("missing {name}"))
+                    .id();
+                let (r, clip) = frame
+                    .shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        Shape::Mesh(m) if m.texture_id == texture => {
+                            Some((m.calc_bounds(), s.clip_rect))
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("missing {name} mesh at {scale}x"));
+                assert!(r.is_positive() && screen.intersect(clip).expand(1.).contains_rect(r));
+                r
+            };
+            let first = glyph("Back");
             assert!(!frame
                 .shapes
                 .iter()
                 .any(|s| matches!(&s.shape,Shape::Text(t) if t.galley.text()=="Orbit")));
-            let split = bounds(&frame, "\u{e89f}", screen);
-            let preview = bounds(&frame, "\u{e8a1}", screen);
-            let ops = bounds(&frame, "\u{e9d5}", screen);
-            let help = bounds(&frame, "\u{e897}", screen);
+            let split = glyph("Panel");
+            let preview = glyph("Layout");
+            let ops = glyph("Tasks");
+            let help = glyph("Help");
             for pair in [first, split, preview, ops, help].windows(2) {
                 assert!(pair[0].right() < pair[1].left());
             }

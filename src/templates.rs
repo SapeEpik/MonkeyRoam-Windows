@@ -166,14 +166,27 @@ impl Template {
             ext => installed(ext),
         }
     }
-    pub fn create(self, parent: &Path, name: &str, destination: &str) -> Result<(), String> {
+    pub fn create(
+        self,
+        parent: &Path,
+        name: &str,
+        destination: &str,
+        tx: Option<&Sender<Msg>>,
+    ) -> Result<(), String> {
         let stem = name.strip_suffix(&format!(".{}", self.1)).unwrap_or(name);
         if stem.trim().is_empty() {
             return Err("Choose a document name.".into());
         }
         let path = target(parent, &format!("{stem}.{}", self.1))?;
         let data = self.data(destination)?;
-        let mut file = fs::File::create_new(&path).map_err(|e| e.to_string())?;
+        let mut file = match fs::File::create_new(&path) {
+            Ok(file) => file,
+            Err(e) if transfer::root_files::needs_approval(&path, &e) => {
+                approval::ask(tx, &path, false).map_err(|e| e.to_string())?;
+                return transfer::root_files::create(&path, &data).map_err(|e| e.to_string());
+            }
+            Err(e) => return Err(e.to_string()),
+        };
         file.write_all(&data)
             .map_err(|e| format!("Incomplete document. Inspect {}. {e}", path.display()))
     }
@@ -188,16 +201,16 @@ mod tests {
         fs::create_dir(&base).unwrap();
         for &t in TYPES {
             if matches!(t.1, "accdb" | "pub" | "xlsx") && installed(t.1).is_err() {
-                assert!(t.create(&base, "sample", "").is_err());
+                assert!(t.create(&base, "sample", "", None).is_err());
                 continue;
             }
             let dest = base.to_str().unwrap();
-            t.create(&base, "sample", dest).unwrap();
+            t.create(&base, "sample", dest, None).unwrap();
             let path = base.join(format!("sample.{}", t.1));
             let data = fs::read(&path).unwrap();
-            assert!(t.create(&base, "sample", dest).is_err());
+            assert!(t.create(&base, "sample", dest, None).is_err());
             assert_eq!(fs::read(&path).unwrap(), data);
-            assert!(t.create(&base, r"..\bad", dest).is_err());
+            assert!(t.create(&base, r"..\bad", dest, None).is_err());
             match t.1 {
                 "docx" | "pptx" => {
                     let mut zip = zip::ZipArchive::new(Cursor::new(&data)).unwrap();

@@ -13,6 +13,7 @@ mod compare;
 mod deployment;
 mod desktop;
 mod details;
+mod devices;
 mod disks;
 mod document;
 mod drive_menu;
@@ -31,7 +32,9 @@ mod personalization;
 mod picker;
 mod player;
 mod preview;
+mod printing;
 mod probes;
+mod progress;
 mod recycle_bin;
 mod remote;
 mod share_actions;
@@ -60,8 +63,15 @@ mod workspaces;
 use jobs::Job;
 use std::{sync::Arc, time::Instant};
 use transfer::{Control, Mode, Policy, Report};
+#[path = "settings_blur.rs"]
+mod backdrop;
+mod file_hash;
 mod frost;
+mod matches;
 mod model;
+mod navigation;
+mod open_with;
+mod placement;
 mod shell;
 mod signing;
 #[cfg(test)]
@@ -77,11 +87,21 @@ use std::{
     thread,
 };
 
+mod approval;
 enum Msg {
+    Clipboard(Result<navigation::ClipResult, String>),
+    Relocated(Vec<(PathBuf, PathBuf)>),
+    ChooseApp(PathBuf),
+    HashFile(PathBuf, bool),
+    ReviewOwner(PathBuf),
+    ReviewPrint(Vec<PathBuf>, usize),
+    Approval(approval::Request),
     DiskResult(Result<String, String>),
     Shell(Result<(), String>),
-    Snapshot(u64, std::io::Result<Option<Vec<FileRow>>>),
-    Listed(u64, PathBuf, Nav, Result<Vec<FileRow>, String>),
+    CloudChanged(Vec<PathBuf>),
+    BinChanged,
+    Snapshot(u64, std::io::Result<Option<Listing>>),
+    Listed(u64, PathBuf, Nav, Result<Listing, String>),
     Clouds(Vec<cloud::Root>),
     Drives(Vec<shell::Drive>),
     Viewed(u64, Result<Preview, String>, preview::Info),
@@ -89,22 +109,52 @@ enum Msg {
     Reversed(u64, Result<String, String>),
     Done(Result<(), String>, Vec<PathBuf>),
 }
+#[derive(Default, PartialEq)]
+enum TabState {
+    #[default]
+    Closed,
+    Active,
+    Background,
+}
+
 #[derive(Clone)]
 enum Action {
+    MoveTab(usize, usize),
+    PinTab(usize),
+    Duplicate(usize),
+    Reopen,
+    Devices,
+    Device(devices::Item),
+    ArchiveTab(usize),
+    CloseArchive(usize),
+    DeviceTab,
+    CloseDevice,
     Mount(Option<PathBuf>),
     Unmount(PathBuf),
     OpenBin,
+    CloseBin,
     CloudAvailability(bool),
     EditAddress,
     FocusMode,
     FindFromHome(String),
     CommandsFromHome(String),
     Personalize,
+    CustomizeHome,
+    CustomizeMenus,
+    CloseSettings,
     ToggleSidebar,
+    BrowseArchive(PathBuf),
     CreateZip,
     Indexed,
     PermanentDelete,
     Open(PathBuf),
+    RunAdmin(PathBuf),
+    LaunchTerminal(properties::TerminalKind, PathBuf),
+    PrintPreview(Vec<PathBuf>),
+    OpenWith(PathBuf),
+    SuggestedApps(f32),
+    ChooseHandler(usize),
+    ShellMenu,
     Folder,
     Rename,
     Recycle,
@@ -142,10 +192,12 @@ enum Action {
     CopyPath,
     Reveal,
     OpenTab,
+    BackgroundTab,
     OpenSplit,
     PinFolder,
     SearchFolder,
     FavoriteMenu(PathBuf, egui::Pos2),
+    Regroup(favorites::DropItem, usize),
     DriveMenu(PathBuf, egui::Pos2),
     DriveTab(PathBuf),
     ResetDrives,
@@ -155,12 +207,15 @@ enum Action {
     StopListing,
     DismissRetry,
     Shelf,
+    CloseShelf,
     Stage,
     Compare,
     LinkPanes,
     Batch,
 }
 enum Change {
+    Owner(PathBuf),
+    Print(Vec<PathBuf>, usize),
     Cloud(Vec<PathBuf>, bool),
     CheckingDelete(Receiver<Result<metadata::permanent::Plan, String>>),
     Permanent(metadata::permanent::Plan),
@@ -173,23 +228,35 @@ enum Change {
     Transfer(Vec<PathBuf>, PathBuf, Mode, Policy),
 }
 impl Change {
+    #[cfg(test)]
     fn execute(self, name: &str) -> Result<(), String> {
+        self.execute_with_ui(name, None)
+    }
+    fn execute_with_ui(self, name: &str, tx: Option<&Sender<Msg>>) -> Result<(), String> {
         match self {
+            Self::Print(paths, owner) => shell::more::print_files(&paths, owner),
+            Self::Owner(path) => shell::more::take_ownership(&path),
             Self::CheckingDelete(_) => Err("Wait for the selection check.".into()),
             Self::Permanent(plan) => plan.execute(),
-            Self::Document(parent, template, dest) => template.create(&parent, name, &dest),
+            Self::Document(parent, template, dest) => template.create(&parent, name, &dest, tx),
             Self::Create(parent) => {
                 fs::create_dir(target(&parent, name)?).map_err(|e| e.to_string())
             }
             Self::Rename(from) => {
-                let dest = target(from.parent().ok_or("Missing parent")?, name)?;
-                // MoveFileW never replaces a destination created after validation.
-                use std::os::windows::ffi::OsStrExt;
-                use windows::{core::PCWSTR, Win32::Storage::FileSystem::MoveFileW};
-                let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
-                let (a, b) = (wide(&from), wide(&dest));
-                unsafe { MoveFileW(PCWSTR(a.as_ptr()), PCWSTR(b.as_ptr())) }
-                    .map_err(|e| e.to_string())
+                let parent = from.parent().ok_or("Missing parent")?;
+                validate_leaf(name)?;
+                let dest = parent.join(name);
+                if from.as_os_str() == dest.as_os_str() {
+                    return Ok(());
+                }
+                // Let Windows resolve case-only renames atomically. No replacement flag.
+                transfer::rename_file(&from, &dest).map_err(|e| {
+                    if e.kind() == std::io::ErrorKind::AlreadyExists {
+                        "That name is already in use.".into()
+                    } else {
+                        e.to_string()
+                    }
+                })
             }
             Self::Recycle(files) => shell::recycle(&files),
             Self::Cloud(files, keep) => cloud::set_availability(&files, keep),
@@ -207,7 +274,11 @@ struct Dialog {
     first: bool,
 }
 struct App {
+    device_files: Vec<std::sync::Arc<devices::Local>>,
+    directory: devices::Directory,
+    devices: devices::Panel,
     archive: archive::Panel,
+    archive_tabs: Vec<archive::Panel>,
     finder: index::Finder,
     disks: disks::Panel,
     drive_letters: u32,
@@ -221,10 +292,13 @@ struct App {
     shelf: shelf::Shelf,
     compare: compare::Compare,
     batch: batch::Batch,
+    navigation: navigation::Navigation,
     tabs: Vec<Tab>,
     panes: Vec<usize>,
     active: usize,
     serial: u64,
+    cloud_watch: Option<(Instant, Vec<PathBuf>)>,
+    cloud_scanned: Instant,
     scanned: Instant,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
@@ -237,7 +311,9 @@ struct App {
     clouds: Vec<cloud::Root>,
     cloud_tree: view::drive_tree::Tree,
     drives: Vec<shell::Drive>,
+    recent_locations: view::locations::Locations,
     dialog: Option<Dialog>,
+    approval: Option<approval::Request>,
     jobs: Vec<Job>,
     task_progress: shell::TaskProgress,
     store: Option<journal::Store>,
@@ -246,7 +322,12 @@ struct App {
     wallpaper: wallpaper::Wallpaper,
     release_route: String,
     appearance: Option<personalization::Editor>,
+    parked_settings: Option<personalization::Draft>,
     folder_views: folder_views::FolderViews,
+    file_apps: open_with::Defaults,
+    chooser: Option<open_with::Chooser>,
+    print_panel: Option<printing::Panel>,
+    hash_panel: Option<file_hash::Panel>,
     settings_dirty: bool,
     system_contrast: bool,
     frost: frost::Frost,
@@ -257,6 +338,8 @@ struct App {
     operations: bool,
     cut: Option<(u32, Vec<PathBuf>)>,
     busy: bool,
+    delete_progress: Option<(std::sync::Arc<std::sync::atomic::AtomicU64>, u64)>,
+    busy_label: &'static str,
     notice: String,
     preview: bool,
     preview_home: bool,
@@ -275,8 +358,13 @@ struct App {
 }
 fn send(tx: Sender<Msg>, ctx: Context, f: impl FnOnce() -> Msg + Send + 'static) {
     thread::spawn(move || {
-        let _ = tx.send(f());
-        ctx.request_repaint();
+        let msg = f();
+        // An unchanged scan only clears the in-flight marker. The next scheduled
+        // poll drains messages before checking it, even with no user input.
+        let wake = !matches!(msg, Msg::Snapshot(_, Ok(None)));
+        if tx.send(msg).is_ok() && wake {
+            ctx.request_repaint();
+        }
     });
 }
 impl App {
@@ -289,15 +377,21 @@ impl App {
         let extra = entry.len() == 2
             && ((entry[0] == "--open" && drive_menu::location(Path::new(&entry[1])))
                 || (entry[0] == "--favorite" && drive_menu::folder_location(Path::new(&entry[1]))));
+        let mut session = String::new();
         let paths = if extra {
             vec![PathBuf::from(&entry[1])]
         } else if demo || !journal::restore_tabs_on_startup() {
             vec![HOME.into()]
         } else {
-            restore(&fs::read_to_string(state()).unwrap_or_default())
+            session = fs::read_to_string(state()).unwrap_or_default();
+            restore(&session)
         };
-        let mut app = Self::start(ctx, paths, demo);
+        let mut app = Self::start_session(ctx, paths, demo, &session);
         app.extra_window = extra;
+        if !session.is_empty() {
+            placement::restore(cc);
+        }
+
         if !demo {
             app.open_history(state().with_file_name("history-v3"));
             if !extra {
@@ -316,8 +410,19 @@ impl App {
                 }
             }
         }
+        #[cfg(feature = "capture")]
+        if demo && std::env::args().any(|a| a == "--shelf") {
+            app.shelf.sample();
+        }
+        #[cfg(feature = "capture")]
+        if demo && std::env::args().any(|a| a == "--approval") {
+            app.approval = Some(approval::Request::sample());
+        }
         if demo && std::env::args().any(|a| a == "--bin") {
             app.bin.show(ctx, true);
+        }
+        if demo && std::env::args().any(|a| a == "--monkeyhome") {
+            app.personal.dark = personalization::MONKEY_HOME;
         }
         if demo && std::env::args().any(|a| a == "--graphite") {
             app.graphite = true;
@@ -327,8 +432,10 @@ impl App {
                 1
             } else if std::env::args().any(|a| a == "--aurora") {
                 2
+            } else if app.personal.dark == personalization::MONKEY_HOME {
+                personalization::MONKEY_SCENE
             } else {
-                0
+                personalization::HORIZON_SCENE
             };
         }
         view::apply_palette(ctx, app.graphite);
@@ -370,6 +477,14 @@ impl App {
         }
         #[cfg(feature = "capture")]
         if demo && std::env::args().any(|a| a == "--home-cloud") {
+            app.personal.ascii_bars = false;
+            for folder in ["Downloads", "Documents", "Pictures"] {
+                app.tabs
+                    .push(Tab::new(PathBuf::from(r"C:\Studio").join(folder)));
+            }
+            if std::env::args().any(|a| a == "--search-focus") {
+                app.focus = Some(egui::Key::L);
+            }
             app.clouds = vec![
                 cloud::Root {
                     name: "OneDrive".into(),
@@ -415,6 +530,9 @@ impl App {
             })
             .collect();
             app.tabs[0].arrive(at.clone(), Nav::Initial, rows);
+            if std::env::args().any(|a| a == "--address-focus") {
+                app.focus = Some(egui::Key::L);
+            }
             if std::env::args().any(|a| a == "--cloud") {
                 app.clouds = vec![
                     cloud::Root {
@@ -490,16 +608,9 @@ impl App {
             app.sync_preview(ctx);
             app.look.sample();
             if std::env::args().any(|a| a == "--quick-image") {
-                let pic = image::load_from_memory(include_bytes!("../assets/Horizon.png"))
-                    .unwrap()
-                    .thumbnail(819, 460)
-                    .to_rgba8();
                 app.look.texture = Some(ctx.load_texture(
                     "sample",
-                    egui::ColorImage::from_rgba_unmultiplied(
-                        [pic.width() as usize, pic.height() as usize],
-                        &pic,
-                    ),
+                    view::horizon::scene_image(819, false, false),
                     Default::default(),
                 ));
                 let row = &mut Arc::make_mut(&mut app.tabs[0].rows)[idx];
@@ -530,8 +641,26 @@ impl App {
         }
         #[cfg(feature = "capture")]
         if demo && std::env::args().any(|a| a == "--menu") && !app.tabs[0].visible.is_empty() {
-            app.tabs[0].select(0, false, false);
+            let apps = std::env::args().any(|a| a == "--open-with");
+            let more = std::env::args().any(|a| a == "--more-options");
+            let index = if more || apps {
+                app.preview = false;
+                app.tabs[0]
+                    .rows
+                    .iter()
+                    .position(|row| row.kind == "TXT")
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+            app.tabs[0].select(index, false, false);
             app.act(Action::Context(egui::pos2(360., 195.)), ctx);
+            if apps {
+                app.preview_apps(ctx);
+            }
+            if more {
+                app.preview_more();
+            }
         }
         #[cfg(feature = "capture")]
         if demo && std::env::args().any(|a| a == "--commands") {
@@ -545,10 +674,18 @@ impl App {
         }
         app
     }
+    #[cfg(test)]
     fn start(ctx: &Context, paths: Vec<PathBuf>, demo: bool) -> Self {
+        Self::start_session(ctx, paths, demo, "")
+    }
+    fn start_session(ctx: &Context, paths: Vec<PathBuf>, demo: bool, session: &str) -> Self {
         let (tx, rx) = mpsc::channel();
         let mut app = Self {
+            device_files: vec![],
+            directory: Default::default(),
+            devices: Default::default(),
             archive: Default::default(),
+            archive_tabs: Vec::new(),
             finder: Default::default(),
             disks: Default::default(),
             drive_letters: disks::letters(),
@@ -562,10 +699,13 @@ impl App {
             shelf: Default::default(),
             compare: Default::default(),
             batch: Default::default(),
+            navigation: Default::default(),
             tabs: paths.iter().cloned().map(Tab::new).collect(),
             panes: vec![0],
             active: 0,
             serial: 0,
+            cloud_watch: None,
+            cloud_scanned: Instant::now(),
             scanned: Instant::now(),
             tx,
             rx,
@@ -578,7 +718,9 @@ impl App {
             clouds: vec![],
             cloud_tree: Default::default(),
             drives: vec![],
+            recent_locations: Default::default(),
             dialog: None,
+            approval: None,
             jobs: vec![],
             task_progress: Default::default(),
             store: None,
@@ -587,7 +729,12 @@ impl App {
             wallpaper: Default::default(),
             release_route: String::new(),
             appearance: None,
+            parked_settings: None,
             folder_views: Default::default(),
+            file_apps: Default::default(),
+            chooser: None,
+            print_panel: None,
+            hash_panel: None,
             settings_dirty: false,
             system_contrast: false,
             frost: Default::default(),
@@ -598,6 +745,8 @@ impl App {
             operations: false,
             cut: None,
             busy: false,
+            delete_progress: None,
+            busy_label: "Working…",
             notice: String::new(),
             preview: true,
             preview_home: false,
@@ -636,7 +785,10 @@ impl App {
             });
             send(app.tx.clone(), ctx.clone(), || Msg::Drives(shell::drives()));
         }
-        app.go(0, paths[0].clone(), Nav::Initial, ctx);
+        app.restore_positions(session);
+        for i in app.panes.clone() {
+            app.go(i, paths[i].clone(), Nav::Initial, ctx);
+        }
         app
     }
     fn go(&mut self, i: usize, p: PathBuf, nav: Nav, ctx: &Context) {
@@ -683,14 +835,25 @@ impl App {
             return;
         }
         let hidden = t.desktop_hidden;
+        let sort = if nav != Nav::Refresh && self.personal.remember {
+            self.folder_views.sorting(&p)
+        } else {
+            (t.sort, t.reverse)
+        };
         send(self.tx.clone(), ctx.clone(), move || {
-            let r = desktop::listing(&p, hidden).map_err(|e| e.to_string());
+            let r = desktop::listing(&p, hidden)
+                .map(|rows| Listing::prepare(rows, sort))
+                .map_err(|e| e.to_string());
             Msg::Listed(id, p, nav, r)
         })
     }
     fn process(&mut self, ctx: &Context) {
         while let Ok(m) = self.rx.try_recv() {
             match m {
+                Msg::Clipboard(result) => self.clip_finish(result),
+                Msg::Relocated(paths) => self.shelf.relocate(paths),
+                Msg::CloudChanged(paths) => self.cloud_watch = Some((Instant::now(), paths)),
+                Msg::BinChanged => self.bin.invalidate(),
                 Msg::Snapshot(id, rows) => self.snapshot(id, rows),
                 Msg::DiskResult(r) => {
                     self.busy = false;
@@ -700,6 +863,39 @@ impl App {
                         ctx.clone(),
                         || Msg::Drives(shell::drives()),
                     );
+                }
+                Msg::Approval(request) => self.approval = Some(request),
+                Msg::ChooseApp(path) => self.choose_app(path),
+                Msg::HashFile(path, compare) => {
+                    self.hash_panel = Some(file_hash::Panel::new(path, compare, ctx))
+                }
+                Msg::ReviewPrint(paths, _) if printing::supported(&paths) => {
+                    if !self.demo {
+                        self.print_panel = Some(printing::Panel::new(paths, ctx));
+                    }
+                }
+                Msg::ReviewPrint(paths, owner) => {
+                    if self.dialog.is_none() && !self.busy && !self.demo {
+                        let names = paths
+                            .iter()
+                            .map(|p| p.display().to_string())
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        self.dialog=Some(Dialog{
+                            title:"Print selection?".into(),
+                            detail:format!("The registered printing app may send these files directly to your default printer.\n\n{names}"),
+                            op:Some(Change::Print(paths,owner)),edit:None,first:true,
+                        });
+                    }
+                }
+                Msg::ReviewOwner(path) => {
+                    if self.dialog.is_none() && !self.busy && !self.demo {
+                        self.dialog=Some(Dialog{
+                            title:"Take ownership?".into(),
+                            detail:format!("Windows will set the owner of this item to the approving account. This does not grant full control or change the contents of folders.\n\n{}",path.display()),
+                            op:Some(Change::Owner(path)),edit:None,first:true,
+                        });
+                    }
                 }
                 Msg::Shell(Err(e)) => self.notice = e,
                 Msg::Shell(Ok(())) => {}
@@ -726,7 +922,8 @@ impl App {
                                 || self.drive_menu.open
                                 || self.compare.open
                                 || self.workspaces.open
-                                || self.shelf.open
+                                || self.devices.active()
+                                || self.shelf.active()
                                 || self.search.open
                                 || self.favorites.visible
                                 || self.commands.open
@@ -743,9 +940,9 @@ impl App {
                             let t = &mut self.tabs[i];
                             match r {
                                 Ok(rows) => {
-                                    if rows != *t.rows {
+                                    if rows.rows != *t.rows {
                                         let edit = t.address.clone();
-                                        t.arrive(p, Nav::Refresh, rows);
+                                        t.install_listing(p, Nav::Refresh, rows);
                                         t.address = edit;
                                     }
                                 }
@@ -763,7 +960,10 @@ impl App {
                                 if nav != Nav::Refresh && self.personal.remember {
                                     (t.sort, t.reverse) = self.folder_views.sorting(&p);
                                 }
-                                t.arrive(p.clone(), nav, rows);
+                                if nav != Nav::Refresh {
+                                    self.recent_locations.visit(&p);
+                                }
+                                t.install_listing(p.clone(), nav, rows);
                                 if let Some(layout) = self.personal.folder_layout {
                                     (t.layout, t.tile_size) = layout;
                                 }
@@ -807,6 +1007,17 @@ impl App {
                     match outcome {
                         Ok(note) => {
                             if let Some(j) = self.jobs.iter_mut().find(|j| j.id == id) {
+                                if j.mode == Mode::Move {
+                                    if let Some(report) = &j.report {
+                                        self.shelf.relocate(
+                                            report
+                                                .committed
+                                                .iter()
+                                                .map(|(a, b, _)| (b.clone(), a.clone()))
+                                                .collect(),
+                                        );
+                                    }
+                                }
                                 j.undone = true;
                             }
                             for i in 0..self.tabs.len() {
@@ -827,6 +1038,8 @@ impl App {
                 }
                 Msg::Finished(id, report) => self.finish(id, report, ctx),
                 Msg::Done(r, dirs) => {
+                    self.delete_progress = None;
+                    self.busy_label = "Working…";
                     self.busy = false;
                     for i in 0..self.tabs.len() {
                         if dirs.contains(&self.tabs[i].at) && self.tabs[i].pending.is_none() {
@@ -877,21 +1090,62 @@ impl App {
             return;
         }
         match action {
+            Devices => {
+                self.directory.refresh(ctx);
+                self.devices.open = true;
+            }
+            Device(device) => {
+                self.devices.open = false;
+                if self.devices.busy() {
+                    self.act(DeviceTab, ctx);
+                    return;
+                }
+                self.devices.start(ctx, device);
+                self.act(DeviceTab, ctx);
+            }
+            DeviceTab => {
+                self.park_settings();
+                self.shelf.park();
+                self.bin.park();
+                self.drag = None;
+                self.focus = None;
+                self.devices.activate();
+            }
+            CloseDevice => self.devices.close(),
             Mount(path) => self.show_mount(path),
             Unmount(path) => self.show_unmount(path, None),
             Personalize => self.open_personalization(),
+            CustomizeHome => self.customize_page(4),
+            CustomizeMenus => self.customize_page(7),
+            CloseSettings => self.close_settings(),
             FocusMode => self.focus_mode = !self.focus_mode,
             EditAddress => self.focus = Some(Key::L),
-            OpenBin => self.bin.show(ctx, self.demo),
+            OpenBin => {
+                self.devices.park();
+                self.shelf.park();
+                self.park_settings();
+                self.drag = None;
+                self.focus = None;
+                self.bin.show(ctx, self.demo);
+            }
+            CloseBin => self.bin.close(),
             ToggleSidebar if self.focus_mode => {
                 self.focus_mode = false;
                 self.personal.sidebar_hidden = false;
             }
             ToggleSidebar => self.personal.sidebar_hidden = !self.personal.sidebar_hidden,
+            BrowseArchive(path) => self.browse_archive(path, ctx),
+            ArchiveTab(n) => self.activate_archive(n),
+            CloseArchive(n) => self.close_archive(n),
             CreateZip => self.archive.start(t.paths(), true, ctx),
             Indexed => self.finder.show(self.demo),
             FindFromHome(query) => self.finder.launch_query(self.demo, query),
             CommandsFromHome(query) => self.commands.show_query(query),
+            Regroup(item, id) => {
+                if let Err(err) = self.favorites.drop_on(item, id) {
+                    self.notice = format!("Could not move favorite. {err}");
+                }
+            }
             FavoriteMenu(p, pos) => self.show_favorite_menu(p, pos),
             DriveMenu(p, pos) => self.show_drive_menu(p, pos),
             DriveTab(p) => self.open_drive_tab(p, false, ctx),
@@ -901,7 +1155,15 @@ impl App {
             RetryListing => self.retry_listing(i, ctx),
             StopListing => self.cancel_listing(i, false),
             DismissRetry => self.tabs[i].retry = None,
-            Shelf => self.shelf.open = true,
+            Shelf => {
+                self.devices.park();
+                self.park_settings();
+                self.bin.park();
+                self.drag = None;
+                self.focus = None;
+                self.shelf.tab = TabState::Active;
+            }
+            CloseShelf => self.shelf.tab = TabState::Closed,
             Stage => self.stage_selection(),
             Compare => self.open_compare(ctx),
             LinkPanes => self.toggle_sync(),
@@ -923,8 +1185,30 @@ impl App {
                 }));
                 self.show_tab(n, ctx)
             }
+            MoveTab(from, to) => self.move_tab(from, to),
+            PinTab(n) => {
+                if self.drag.is_some() {
+                    return;
+                }
+                let pins = self.tabs.iter().filter(|t| t.position.pinned).count();
+                let pinned = !self.tabs[n].position.pinned;
+                self.tabs[n].position.pinned = pinned;
+                self.move_tab(n, if pinned { pins } else { pins - 1 });
+            }
+            Duplicate(n) => self.add_copy(
+                self.tabs[n].at.clone(),
+                navigation::Position::capture(&self.tabs[n]),
+                ctx,
+            ),
+            Reopen => self.reopen_tab(ctx),
             Tab(n) => self.show_tab(n, ctx),
             Close(n) => {
+                if self.tabs[n].position.pinned {
+                    self.notice = "Unpin this tab before closing it.".into();
+                    return;
+                }
+                self.remember_closed(n);
+                self.drag = None;
                 self.unlink_panes();
                 self.tabs.remove(n);
                 self.panes.retain(|&j| j != n);
@@ -961,10 +1245,46 @@ impl App {
                 self.preview_home = self.preview;
             }
             QuickLook => self.look.open = !self.look.open,
+            LaunchTerminal(kind, path) => {
+                if !self.demo {
+                    send(self.tx.clone(), ctx.clone(), move || {
+                        Msg::Shell(kind.launch(&path))
+                    });
+                }
+            }
+            PrintPreview(paths) => {
+                if !self.demo {
+                    self.print_panel = Some(printing::Panel::new(paths, ctx));
+                }
+            }
+            OpenWith(path) => {
+                if !self.demo && t.paths().as_slice() == std::slice::from_ref(&path) {
+                    self.choose_app(path);
+                }
+            }
+            RunAdmin(path) => {
+                if !self.demo
+                    && t.paths().as_slice() == std::slice::from_ref(&path)
+                    && t.rows.iter().any(|r| r.path == path && !r.dir)
+                {
+                    send(self.tx.clone(), ctx.clone(), move || {
+                        Msg::Shell(shell::run_admin(&path))
+                    });
+                }
+            }
             Open(p) => {
                 if let Some(row) = t.rows.iter().find(|r| r.path == p && !r.dir) {
-                    if archive::is_zip(&row.path) {
-                        self.archive.start(vec![p], false, ctx)
+                    if let Some(app) = open_with::default_for(&self.file_apps, &p).cloned() {
+                        if !self.demo {
+                            if let Err(e) = open_with::launch(&app, &p) {
+                                self.choose_app(p);
+                                if let Some(dialog) = self.chooser.as_mut() {
+                                    dialog.error = e;
+                                }
+                            }
+                        }
+                    } else if archive::supported(&row.path) {
+                        self.browse_archive(p, ctx)
                     } else if let Err(e) = shell::open(&row.path) {
                         self.notice = e
                     }
@@ -988,6 +1308,9 @@ impl App {
                 }
             }
             Refresh => {
+                if t.home() && !self.demo {
+                    self.directory.refresh(ctx)
+                }
                 if t.retry.is_some() {
                     self.retry_listing(i, ctx);
                     return;
@@ -1004,7 +1327,11 @@ impl App {
                         || Msg::Drives(shell::drives()),
                     )
                 }
-                self.go(i, at, Nav::Refresh, ctx)
+                for j in self.panes.clone() {
+                    if j == i || (self.tabs[j].at == at && self.tabs[j].pending.is_none()) {
+                        self.go(j, at.clone(), Nav::Refresh, ctx);
+                    }
+                }
             }
             Help => self.shortcuts_page(),
             _ if self.busy || t.pending.is_some() || t.home() || t.unavailable => {
@@ -1013,28 +1340,10 @@ impl App {
             Background(pos) => self.background_menu(pos),
             Here(op) => self.folder_action(op, ctx),
             Context(pos) => self.open_menu(pos),
-            Properties | CopyPath | Reveal | OpenTab | OpenSplit | PinFolder | SearchFolder => {
-                self.item_action(action, ctx)
-            }
-            Copy | Cut => {
-                self.cut = None;
-                let files = t.paths();
-                match shell::copy_paths(&files) {
-                    Ok(()) if matches!(action, Cut) => {
-                        self.notice = format!("{} cut · Paste in Orbit to move", files.len());
-                        self.cut = Some((shell::clipboard_sequence(), files));
-                    }
-                    Ok(()) => self.notice = format!("{} copied to clipboard", files.len()),
-                    Err(e) => self.notice = e,
-                }
-            }
-            Paste => match shell::paste_paths() {
-                Ok(v) => {
-                    let mode = self.paste_mode(shell::clipboard_sequence(), &v);
-                    self.offer(v, at, mode, Policy::Fail);
-                }
-                Err(e) => self.notice = e,
-            },
+            Properties | CopyPath | Reveal | OpenTab | BackgroundTab | OpenSplit | PinFolder
+            | SearchFolder => self.item_action(action, ctx),
+            Copy | Cut => self.clip_write(t.paths(), matches!(action, Cut), ctx),
+            Paste => self.clip_read(at, ctx),
             IntoFolder(v, dest, mode) => {
                 if v.iter()
                     .any(|p| dest.starts_with(p) || p.parent() == Some(&dest))
@@ -1120,23 +1429,64 @@ impl App {
                 return;
             }
             Change::Create(p) | Change::Document(p, ..) => vec![p.clone()],
-            Change::Rename(p) => p.parent().map(PathBuf::from).into_iter().collect(),
+            Change::Print(..) => vec![],
+            Change::Owner(p) | Change::Rename(p) => {
+                p.parent().map(PathBuf::from).into_iter().collect()
+            }
             Change::Cloud(v, _) | Change::Recycle(v) => v
                 .iter()
-                .filter_map(|p| p.parent().map(PathBuf::from))
+                .filter_map(|p| p.parent())
+                .collect::<std::collections::HashSet<_>>()
+                .into_iter()
+                .map(PathBuf::from)
                 .collect(),
         };
         self.busy = true;
+        self.busy_label = match &op {
+            Change::Permanent(_) => "Deleting permanently…",
+            Change::Recycle(_) => "Moving to Recycle Bin…",
+            _ => "Working…",
+        };
+        let tx = self.tx.clone();
+        let cloud = matches!(&op, Change::Cloud(..));
+        let rename = if let (Change::Rename(path), Some(name)) = (&op, &d.edit) {
+            Some((path.clone(), path.with_file_name(name)))
+        } else {
+            None
+        };
+        let recycled = matches!(&op, Change::Recycle(_));
+        self.delete_progress = match &op {
+            Change::Permanent(plan) => Some((Default::default(), plan.len() as u64)),
+            _ => None,
+        };
+        let progress = self.delete_progress.clone();
         send(self.tx.clone(), ctx.clone(), move || {
-            Msg::Done(op.execute(&d.edit.unwrap_or_default()), dirs)
+            let result = match (op, progress) {
+                (Change::Permanent(plan), Some((done, _))) => plan.execute_progress(|| {
+                    done.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }),
+                (op, _) => op.execute_with_ui(&d.edit.unwrap_or_default(), Some(&tx)),
+            };
+            if let Some(pair) = rename.filter(|_| result.is_ok()) {
+                let _ = tx.send(Msg::Relocated(vec![pair]));
+            }
+            if recycled {
+                let _ = tx.send(Msg::BinChanged);
+            }
+            if cloud {
+                let _ = tx.send(Msg::CloudChanged(dirs.clone()));
+            }
+            Msg::Done(result, dirs)
         });
     }
 }
 impl App {
     fn active_operations(&self) -> bool {
         self.busy
+            || self.print_panel.as_ref().is_some_and(printing::Panel::busy)
             || self.bin.writing
             || self.transferring()
+            || self.devices.busy()
             || self.archive.busy()
             || self.network.remote.busy()
             || self
@@ -1156,6 +1506,9 @@ impl eframe::App for App {
     }
     fn update(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
         self.process(ctx);
+        if self.busy {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
         if !self.demo {
             if self
                 .contrast_checked
@@ -1190,6 +1543,13 @@ impl eframe::App for App {
             view::titlebar::window_controls(ctx, "quick-controls");
         } else {
             self.draw(ctx);
+        }
+        if self
+            .approval
+            .as_ref()
+            .is_some_and(|request| request.show(ctx, &self.drives))
+        {
+            self.approval = None;
         }
         if !self.demo {
             self.windows_drag(ctx, frame);
@@ -1242,7 +1602,11 @@ impl eframe::App for App {
             if let Some(image) = shot {
                 let rgb: Vec<_> = image.pixels.iter().flat_map(|p| p.to_array()).collect();
                 image::save_buffer(
-                    if self.bin.open {
+                    if self.approval.is_some() {
+                        "MonkeyRoam-approval.png"
+                    } else if self.shelf.active() {
+                        "Orbit-shelf.png"
+                    } else if self.bin.active() {
                         "Orbit-bin.png"
                     } else if self.appearance.is_some() && std::env::args().any(|a| a == "--about")
                     {
@@ -1327,14 +1691,18 @@ impl eframe::App for App {
         }
     }
 
-    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+    fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+        if let Some(gl) = gl {
+            backdrop::shutdown(gl);
+        }
         if self.demo || self.extra_window {
             return;
         }
         if self.settings_dirty && self.appearance.is_none() {
             self.save_prefs();
         }
-        let _ = save_tabs(&state(), &self.tabs);
+        placement::save(self.bridge.window);
+        let _ = save_tabs(&state(), &self.tabs, &self.panes, self.active);
     }
 }
 fn launch_size(work: [f32; 2]) -> [f32; 2] {
@@ -1388,7 +1756,7 @@ fn uninstall() -> Result<(), String> {
     if !installed() {
         return Err("Only the installed copy can be removed here.".into());
     }
-    if !ask("Remove Orbit and its Start menu shortcut? Finish transfers, disable indexer startup and close Orbit and its tray indexer first. Preferences, backups and certificate trust will be kept. To remove Orbit-managed trust first, cancel and use Settings → About and updates → Manage trust.",true){return Ok(())}
+    if !ask("Remove MonkeyRoam and its Start menu shortcut? Finish transfers, disable indexer startup and close MonkeyRoam and its tray indexer first. Preferences, backups and certificate trust will be kept. To remove MonkeyRoam-managed trust first, cancel and use Settings → About and updates → Manage trust.",true){return Ok(())}
     let app = exe()?;
     let shortcut = link()?;
     let mut paths = vec![app.clone()];
@@ -1397,7 +1765,7 @@ fn uninstall() -> Result<(), String> {
     }
     shell::recycle(&paths)?;
     if app.exists() {
-        return Err("Close running copies of Orbit and try again.".into());
+        return Err("Close running copies of MonkeyRoam and try again.".into());
     }
     unregister(KEY)?;
     let _ = std::fs::remove_dir(app.parent().unwrap());
@@ -1426,13 +1794,50 @@ fn owns_shortcut(app: &std::path::Path, link: &std::path::Path) -> bool {
         result.unwrap_or(false)
     }
 }
+const STORE_BUILD: bool = cfg!(feature = "store");
+
+fn store_blocked(action: &std::ffi::OsStr) -> bool {
+    matches!(
+        action.to_str(),
+        Some(
+            "--orbit-install-publisher-trust"
+                | "--orbit-remove-publisher-trust"
+                | "--uninstall"
+                | "--after-update"
+                | "--enable-index-startup"
+        )
+    )
+}
+
+#[test]
+fn store_entry_points() {
+    for flag in [
+        "--orbit-install-publisher-trust",
+        "--orbit-remove-publisher-trust",
+        "--uninstall",
+        "--after-update",
+        "--enable-index-startup",
+    ] {
+        assert!(store_blocked(flag.as_ref()));
+    }
+    assert!(!store_blocked("--index-worker".as_ref()));
+}
+
 fn main() -> eframe::Result {
-    if trust::handle_request() {
+    if STORE_BUILD
+        && std::env::args_os()
+            .nth(1)
+            .is_some_and(|arg| store_blocked(&arg))
+    {
+        std::process::exit(2);
+    }
+    if !STORE_BUILD && trust::handle_request() {
         return Ok(());
     }
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|s| s == "--uninstall")
+    if !STORE_BUILD
+        && std::env::args_os()
+            .nth(1)
+            .is_some_and(|s| s == "--uninstall")
     {
         if let Err(e) = uninstall() {
             deployment::ask(&e, false);
@@ -1440,9 +1845,10 @@ fn main() -> eframe::Result {
         }
         return Ok(());
     }
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|s| s == "--after-update")
+    if !STORE_BUILD
+        && std::env::args_os()
+            .nth(1)
+            .is_some_and(|s| s == "--after-update")
     {
         if let Some(pid) = std::env::args_os()
             .nth(2)
@@ -1452,9 +1858,10 @@ fn main() -> eframe::Result {
             index::worker::restart_for_update();
         }
     }
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|s| s == "--enable-index-startup")
+    if !STORE_BUILD
+        && std::env::args_os()
+            .nth(1)
+            .is_some_and(|s| s == "--enable-index-startup")
     {
         if index::startup::enable().is_err() {
             std::process::exit(1)
@@ -1481,6 +1888,14 @@ fn main() -> eframe::Result {
                 } else {
                     [1460., 930.]
                 }
+            } else if cfg!(feature = "capture")
+                && std::env::args().any(|a| a == "--more-options" || a == "--open-with")
+            {
+                if std::env::args().any(|a| a == "--narrow") {
+                    [850., 530.]
+                } else {
+                    [1460., 930.]
+                }
             } else if cfg!(feature = "capture") && std::env::args().any(|a| a == "--home-cloud") {
                 [1500., 1010.]
             } else if cfg!(feature = "capture") && std::env::args().any(|a| a == "--capture") {
@@ -1496,7 +1911,7 @@ fn main() -> eframe::Result {
         .with_min_inner_size([850., 530.])
         .with_drag_and_drop(true);
     eframe::run_native(
-        "Orbit",
+        "MonkeyRoam",
         eframe::NativeOptions {
             viewport,
             centered: true,

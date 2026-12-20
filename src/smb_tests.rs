@@ -220,7 +220,12 @@ fn localhost_smb_browse_disappearance_local_navigation_and_retry() {
     settle(&mut app, 0);
     // A delayed completion from an earlier generation must not resurrect stale rows.
     app.tx
-        .send(Msg::Listed(failed_id, unc.clone(), Nav::Refresh, Ok(stale)))
+        .send(Msg::Listed(
+            failed_id,
+            unc.clone(),
+            Nav::Refresh,
+            Ok(stale.into()),
+        ))
         .unwrap();
     app.process(&ctx);
     let restored = &app.tabs[0];
@@ -234,4 +239,72 @@ fn localhost_smb_browse_disappearance_local_navigation_and_retry() {
     assert_eq!(restored.rows[0].name, "after.txt");
     assert!(restored.selected.is_empty());
     assert_eq!(app.tabs[1].paths(), [other.join("local.txt")]);
+}
+
+#[test]
+#[ignore = "Requires an existing authorized localhost SMB drive share"]
+fn localhost_smb_staged_folder_handles_denial_safely() {
+    for case in ["release", "late", "disconnect", "cancel", "persistent"] {
+        let tmp = Scratch::new();
+        let share = tmp.unc();
+        let mut stage = Stage::new(&share).unwrap();
+        let payload = stage.path.join("payload");
+        fs::create_dir(&payload).unwrap();
+        stage.record(&payload, None).unwrap();
+        let file = payload.join("sample");
+        fs::write(&file, b"original").unwrap();
+        stage.record(&file, None).unwrap();
+        let local = tmp.0.join(file.strip_prefix(&share).unwrap());
+        let mut held = Some(
+            OpenOptions::new()
+                .read(true)
+                .share_mode(3)
+                .open(local)
+                .unwrap(),
+        );
+        let target = share.join("out");
+        let c = Control::default();
+        c.network.store(true, Relaxed);
+        let mut attempts = 0;
+        let result = stage.publish_copy(&payload, &target, &c, || {
+            attempts += 1;
+            if case == "disconnect" {
+                return Err(io::Error::from_raw_os_error(64));
+            }
+            let r = publish(&payload, &target);
+            if attempts == 1 {
+                assert!(matches!(
+                    r.as_ref().unwrap_err().raw_os_error(),
+                    Some(5 | 32 | 33)
+                ));
+                if case != "persistent" {
+                    drop(held.take());
+                }
+                if case == "late" {
+                    fs::write(&target, b"keep").unwrap();
+                }
+                if case == "cancel" {
+                    c.cancelled.store(true, Relaxed);
+                }
+            }
+            r
+        });
+        drop(held);
+        assert_eq!(result.is_ok(), case == "release", "{case}: {result:?}");
+        assert_eq!(c.uncertain.load(Relaxed), case == "disconnect");
+        assert_eq!(
+            attempts,
+            match case {
+                "release" => 2,
+                "persistent" => 5,
+                _ => 1,
+            }
+        );
+        stage.finish(result.is_ok()).unwrap();
+        match case {
+            "release" => assert_eq!(fs::read(target.join("sample")).unwrap(), b"original"),
+            "late" => assert_eq!(fs::read(target).unwrap(), b"keep"),
+            _ => assert!(!target.exists()),
+        }
+    }
 }

@@ -144,7 +144,12 @@ pub(super) fn copy_entries(
     for entry in entries {
         c.check()?;
         if entry.directory {
-            copy_one(entry)?;
+            copy_one(entry).map_err(|e| {
+                io::Error::new(
+                    e.kind(),
+                    format!("Preparing directory {}: {e}", entry.src.display()),
+                )
+            })?;
         } else {
             files.push(entry);
         }

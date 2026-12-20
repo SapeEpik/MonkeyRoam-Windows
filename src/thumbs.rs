@@ -3,6 +3,8 @@
 use super::*;
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
+#[path = "folder_icons.rs"]
+pub(crate) mod folders;
 type Key = (PathBuf, u64, u64);
 type Job = Box<dyn FnOnce() + Send>;
 // At most two decodes are active per context, even during rapid scrolling.
@@ -37,10 +39,14 @@ struct Cache {
 }
 const MAX: usize = 128;
 pub(super) fn get(ctx: &Context, row: &FileRow) -> Option<egui::TextureHandle> {
+    if row.dir {
+        return (row.availability != crate::cloud::State::Online)
+            .then(|| folders::texture(ctx, &row.path))
+            .flatten();
+    }
     let video = crate::media::video(&row.kind);
     let audio = crate::music::supports(&row.kind);
-    if row.dir
-        || (audio && row.availability == crate::cloud::State::Online)
+    if (audio && row.availability == crate::cloud::State::Online)
         || (!video
             && !audio
             && (row.len > 4 * 1024 * 1024

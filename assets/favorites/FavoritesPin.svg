@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 100 100" role="img" aria-labelledby="FavoritesPin-title">
+  <title id="FavoritesPin-title">Favorites pin</title>
+<path d="M17 50H39M39 31L54 40H71L83 34V66L71 60H54L39 69Z" transform="translate(-12.5 -12.5) scale(1.25)" fill="none" stroke="#f8f8ff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

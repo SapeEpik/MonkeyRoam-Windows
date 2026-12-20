@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! ZIP operations always write to a fresh sibling and publish without replacement.
+//! Staged output never overwrites a file. Confirmed direct ZIP edits use ReplaceFile with backup.
 use crate::{model, transfer};
 use std::{
     collections::{HashMap, HashSet},
@@ -13,21 +13,44 @@ use std::{
     },
 };
 use zip::{write::SimpleFileOptions, CompressionMethod, ZipArchive, ZipWriter};
-const MAX: u64 = 3 * 1024 * 1024 * 1024;
-const COUNT: usize = 50_000;
+#[path = "archive_formats.rs"]
+mod formats;
+#[path = "archive_write.rs"]
+mod write;
+use formats::Format;
+const MAX: u64 = 1 << 40;
+const COUNT: usize = 250_000;
 type Result<T> = io::Result<T>;
 fn bad(msg: &str) -> io::Error {
     io::Error::other(msg)
 }
 #[derive(Default)]
-struct Progress {
-    cancel: AtomicBool,
+pub(crate) struct Progress {
+    volumes: std::sync::Mutex<Vec<(PathBuf, ui::Stamp)>>,
+    marker: std::sync::OnceLock<Vec<u8>>,
+    pub(crate) cancel: Arc<AtomicBool>,
     #[cfg(test)]
     cancel_after: AtomicU64,
-    bytes: AtomicU64,
+    locked: AtomicBool,
+    total: AtomicU64,
+    bytes: Arc<AtomicU64>,
     items: AtomicU64,
 }
 impl Progress {
+    fn volume(&self, path: &Path) -> Result<File> {
+        self.check()?;
+        let f = input(path)?;
+        self.volumes
+            .lock()
+            .unwrap()
+            .push((path.to_owned(), ui::Stamp::read(&f)?));
+        if self.marker.get().is_none() {
+            if let Some(mark) = zone(path)? {
+                let _ = self.marker.set(mark);
+            }
+        }
+        Ok(f)
+    }
     fn check(&self) -> Result<()> {
         if self.cancel.load(Relaxed) {
             Err(bad("Cancelled"))
@@ -51,11 +74,11 @@ fn validate(name: &str) -> Result<()> {
             .split('/')
             .any(|p| model::validate_leaf(p).is_err() || p.encode_utf16().count() > 255)
     {
-        return Err(bad("Unsafe or unsupported ZIP path"));
+        return Err(bad("Unsafe or unsupported archive path"));
     }
     Ok(())
 }
-fn input(path: &Path) -> Result<File> {
+pub(crate) fn input(path: &Path) -> Result<File> {
     transfer::checked(path)?;
     let f = File::options()
         .read(true)
@@ -69,34 +92,12 @@ fn input(path: &Path) -> Result<File> {
     }
     Ok(f)
 }
-fn catalog(path: &Path, p: &Progress) -> Result<(ZipArchive<File>, Vec<Item>)> {
-    let mut f = input(path)?;
-    let len = f.metadata()?.len();
-    let n = len.min(65557);
-    f.seek(SeekFrom::End(-(n as i64)))?;
-    let mut tail = vec![0; n as usize];
-    f.read_exact(&mut tail)?;
-    let end = tail
-        .windows(4)
-        .rposition(|b| b == b"PK\x05\x06")
-        .and_then(|i| tail.get(i..))
-        .filter(|b| b.len() >= 22)
-        .ok_or_else(|| bad("Missing ZIP directory"))?;
-    let count = u16::from_le_bytes([end[10], end[11]]) as usize;
-    let cd = u32::from_le_bytes(end[12..16].try_into().unwrap()) as u64;
-    let offset = u32::from_le_bytes(end[16..20].try_into().unwrap()) as u64;
-    if count > COUNT
-        || cd > 32 * 1024 * 1024
-        || offset + cd + end.len() as u64 != len
-        || end[4..8] != [0; 4]
-        || end[8..10] != end[10..12]
-        || end.len() != 22 + u16::from_le_bytes([end[20], end[21]]) as usize
-    {
-        return Err(bad(
-            "Unsupported ZIP directory, ZIP64 or archive limit exceeded",
-        ));
-    }
-    f.rewind()?;
+#[path = "archive_volumes.rs"]
+mod volumes;
+use volumes::Volumes;
+fn catalog(path: &Path, p: &Progress) -> Result<(ZipArchive<Volumes>, Vec<Item>)> {
+    let mut f = Volumes::open(path, p)?;
+    let (count, offset) = volumes::directory(&mut f, path, p)?;
     let mut zip = ZipArchive::new(f)?;
     if zip.len() != count || zip.central_directory_start() != offset {
         return Err(bad("Duplicate or inconsistent entries"));
@@ -108,14 +109,16 @@ fn catalog(path: &Path, p: &Progress) -> Result<(ZipArchive<File>, Vec<Item>)> {
     for i in 0..zip.len() {
         p.check()?;
         let e = zip.by_index_raw(i)?;
-        if e.encrypted()
-            || e.is_symlink()
+        if e.encrypted() {
+            p.locked.store(true, Relaxed);
+        }
+        if e.is_symlink()
             || !matches!(
                 e.compression(),
                 CompressionMethod::Stored | CompressionMethod::Deflated
             )
         {
-            return Err(bad("Encrypted, linked or unsupported ZIP entry"));
+            return Err(bad("Linked or unsupported ZIP entry"));
         }
         let dir = e.is_dir();
         let name = e.name().strip_suffix('/').unwrap_or(e.name());
@@ -188,7 +191,7 @@ fn stream(mut src: impl Read, mut dst: impl Write, mut remaining: u64, p: &Progr
     }
     Ok(())
 }
-fn stage(
+pub(crate) fn stage(
     dest: &Path,
     folder: bool,
     p: &Progress,
@@ -246,6 +249,7 @@ fn zone(path: &Path) -> Result<Option<Vec<u8>>> {
         Err(e) => Err(e),
     }
 }
+#[cfg(test)]
 fn extract(
     path: &Path,
     dest: &Path,
@@ -253,26 +257,39 @@ fn extract(
     selected: &HashSet<String>,
     p: &Progress,
 ) -> Result<()> {
-    let (mut zip, rows) = catalog(path, p)?;
-    let mark = zone(path)?;
-    if rows != expected {
-        return Err(bad("Archive changed. Open it again."));
-    }
+    unpack(path, dest, expected, selected, "", p)
+}
+fn unpack(
+    path: &Path,
+    dest: &Path,
+    rows: &[Item],
+    selected: &HashSet<String>,
+    key: &str,
+    p: &Progress,
+) -> Result<()> {
+    let fmt = Format::from_path(path).ok_or_else(|| bad("Unknown archive format"))?;
+
     if selected.is_empty() {
         return Err(bad("Select an item first"));
     }
+    let include = |r: &Item| {
+        selected.contains(&r.name)
+            || r.name
+                .match_indices('/')
+                .any(|(j, _)| selected.contains(&r.name[..j]))
+    };
+    let parent = dest.parent().ok_or_else(|| bad("Missing output folder"))?;
+    let needed =
+        transfer::checked_bytes(rows.iter().filter(|r| !r.dir && include(r)).map(|r| r.size))?;
+    p.total.store(needed, Relaxed);
+    transfer::require_space(parent, needed, transfer::available(parent))?;
     stage(dest, true, p, |tmp, _| {
         let _root = transfer::pin_dir(tmp)?;
         let mut dirs = HashSet::new();
-        for (i, r) in rows.iter().enumerate() {
+        formats::visit(path, fmt, key, rows, p, |r, data| {
             p.check()?;
-            if !selected.contains(&r.name)
-                && !r
-                    .name
-                    .match_indices('/')
-                    .any(|(j, _)| selected.contains(&r.name[..j]))
-            {
-                continue;
+            if !include(r) {
+                return Ok(());
             }
             let out = tmp.join(r.name.replace('/', "\\"));
             let parent = if r.dir {
@@ -290,87 +307,31 @@ fn extract(
                 locks.push(transfer::pin_dir(&at)?);
             }
             if !r.dir {
-                let mut output = File::options()
+                let output = File::options()
                     .create_new(true)
                     .write(true)
                     .share_mode(3)
                     .open(&out)?;
-                if let Some(mark) = &mark {
+                if let Some(mark) = p.marker.get() {
                     fs::write(zone_path(&out), mark)?;
                 }
-                stream(zip.by_index(i)?, &mut output, r.size, p)?;
+                match data {
+                    formats::Data::Reader(src) => stream(src, output, r.size, p)?,
+                    formats::Data::Rar(slot) => *slot = Some(output),
+                }
             }
             p.items.fetch_add(1, Relaxed);
-        }
-        Ok(())
+            Ok(())
+        })
     })
 }
 
+#[cfg(test)]
 fn create(paths: &[PathBuf], dest: &Path, p: &Progress) -> Result<()> {
-    if paths.is_empty() || !is_zip(dest) {
-        return Err(bad("Choose a .zip output file"));
-    }
-    let mut todo = Vec::new();
-    for path in paths {
-        transfer::checked(path)?;
-        todo.push((path.clone(), String::new()));
-    }
-    let mut plan = Vec::new();
-    let mut total = 0u64;
-    let mut names = HashSet::new();
-    while let Some((path, prefix)) = todo.pop() {
-        p.check()?;
-        let leaf = path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .ok_or_else(|| bad("Invalid Unicode name"))?;
-        let name = format!("{prefix}{leaf}");
-        validate(&name)?;
-        if !names.insert(name.to_uppercase()) {
-            return Err(bad("Duplicate ZIP name"));
-        }
-        transfer::checked(&path)?;
-        let m = transfer::plain(&path)?;
-        if m.is_dir() {
-            for child in fs::read_dir(&path)? {
-                p.check()?;
-                if todo.len() + plan.len() + 1 >= COUNT {
-                    return Err(bad("Too many entries"));
-                }
-                todo.push((child?.path(), format!("{name}/")));
-            }
-        } else {
-            total = total.saturating_add(m.len());
-        }
-        if total > MAX || plan.len() >= COUNT {
-            return Err(bad("ZIP limit exceeded"));
-        }
-        plan.push((path, name, m));
-    }
-    stage(dest, false, p, |tmp, file| {
-        let mut zip = ZipWriter::new(file.unwrap());
-        for (src, name, m) in plan {
-            p.check()?;
-            if m.is_dir() {
-                zip.add_directory(name, SimpleFileOptions::default())?;
-            } else {
-                let file = input(&src)?;
-                zip.start_file(
-                    name,
-                    SimpleFileOptions::default().compression_method(CompressionMethod::Deflated),
-                )?;
-                stream(file, &mut zip, m.len(), p)?;
-            }
-            p.items.fetch_add(1, Relaxed);
-        }
-        zip.finish()?.sync_all()?;
-        catalog(tmp, p)?;
-        Ok(())
-    })
+    write::Draft::scan(paths, "", p)?.save(None, dest, &write::Options::default(), p)
 }
-pub(super) fn is_zip(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
+pub(super) fn supported(path: &Path) -> bool {
+    Format::from_path(path).is_some()
 }
 #[path = "archive_ui.rs"]
 mod ui;

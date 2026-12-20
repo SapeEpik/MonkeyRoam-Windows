@@ -13,14 +13,21 @@ const KINDS: [&str; 7] = [
     "Other",
 ];
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Default, PartialEq, Serialize, Deserialize)]
 pub(super) struct Sizes {
     files: u64,
+    #[serde(default)]
+    pub(super) allocated: Option<u64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     leaders: Vec<(u64, u32)>,
     bytes: [u64; 7],
 }
 impl Sizes {
+    // At most five entries survive per folder. Drop spare capacity once, on insertion.
+    pub(super) fn pack(&mut self) {
+        self.leaders.shrink_to_fit();
+    }
+
     // Byte offsets reference the existing packed names, not copies of full paths.
     pub fn record(&mut self, offset: usize, n: u64) {
         if n == 0 || self.leaders.get(4).is_some_and(|p| p.0 >= n) {
@@ -45,6 +52,8 @@ impl Sizes {
 #[derive(Default)]
 pub(super) struct Totals {
     sizes: Sizes,
+    allocated: u64,
+    missing: u64,
     groups: BTreeMap<std::ffi::OsString, u64>,
 }
 impl Totals {
@@ -56,6 +65,11 @@ impl Totals {
                 a.saturating_sub(b)
             }
         };
+        if let Some(n) = sizes.allocated {
+            self.allocated = adjust(self.allocated, n);
+        } else if sizes.files > 0 {
+            self.missing = adjust(self.missing, 1);
+        }
         self.sizes.files = adjust(self.sizes.files, sizes.files);
         let mut bytes = 0u64;
         for (sum, n) in self.sizes.bytes.iter_mut().zip(sizes.bytes) {
@@ -87,6 +101,8 @@ pub(crate) struct Usage {
     pub folders: u64,
     pub skipped: u64,
     pub bytes: u64,
+    #[serde(default)]
+    pub allocated: Option<u64>,
     pub categories: Vec<(String, u64)>,
     pub children: Vec<(String, u64)>,
     #[serde(default)]
@@ -114,7 +130,16 @@ fn largest_files(db: &Db) -> Vec<(String, u64)> {
                 continue;
             };
             let pos = files.partition_point(|p| p.1 >= size);
-            files.insert(pos, (path.join(name).display().to_string(), size));
+            let start = offset as usize + 1;
+            files.insert(
+                pos,
+                (
+                    path.join(d.original(start, start + name.len()).as_ref())
+                        .display()
+                        .to_string(),
+                    size,
+                ),
+            );
             files.truncate(5);
         }
     }
@@ -129,6 +154,7 @@ pub(super) fn summary(
         return None;
     }
     let mut out = Usage {
+        allocated: Some(0),
         paused,
         ..Default::default()
     };
@@ -145,6 +171,7 @@ pub(super) fn summary(
         matched = true;
         out.partial |= root != volume;
         let status = source.status.lock().unwrap().clone();
+        out.paused |= source.pause.load(Relaxed);
         if status.offline {
             out.offline = true;
             continue;
@@ -159,6 +186,10 @@ pub(super) fn summary(
                 .iter()
                 .cloned(),
         );
+        out.allocated = out
+            .allocated
+            .filter(|_| db.usage.missing == 0)
+            .and_then(|n| n.checked_add(db.usage.allocated));
         out.files = out.files.saturating_add(db.usage.sizes.files);
         out.folders += db.dirs.len().saturating_sub(usize::from(root == volume)) as u64;
         for (total, n) in categories.iter_mut().zip(db.usage.sizes.bytes) {

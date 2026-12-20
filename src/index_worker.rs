@@ -16,6 +16,8 @@ pub(super) struct Settings {
     pub enabled: bool,
     pub paused: bool,
     pub rebuild: u64,
+    #[serde(default)]
+    pub policy: performance::Policy,
 }
 pub(crate) fn base() -> PathBuf {
     model::state().with_file_name("index-v2")
@@ -61,6 +63,40 @@ impl Settings {
         if self.roots.len() > 32 {
             return Err(invalid("Select up to 32 locations."));
         }
+        if !(1..=100).contains(&self.policy.cpu)
+            || self.policy.rate > 100000
+            || self.policy.exclude.len() > 4096
+            || self.policy.exclude.lines().count() > 64
+        {
+            return Err(invalid(
+                "Check scan limits and use at most 64 exclusions (4096 bytes).",
+            ));
+        }
+        for entry in self
+            .policy
+            .exclude
+            .lines()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let p = Path::new(entry);
+            if p.is_absolute() {
+                normalize(entry)?;
+                if self
+                    .roots
+                    .iter()
+                    .any(|r| r.to_string_lossy().eq_ignore_ascii_case(entry))
+                {
+                    return Err(invalid(
+                        "Remove a whole location in Index locations instead.",
+                    ));
+                }
+            } else if entry.contains(['\\', '/', ':', '*', '?', '<', '>', '|', '"'])
+                || matches!(entry, "." | "..")
+            {
+                return Err(invalid("Use one folder name or absolute path per line."));
+            }
+        }
         let mut seen: Vec<PathBuf> = Vec::new();
         for root in &self.roots {
             let p = normalize(root.to_str().ok_or_else(|| invalid("Invalid path"))?)?;
@@ -102,6 +138,23 @@ pub(super) fn launch(dir: &Path) -> io::Result<()> {
     use std::os::windows::process::CommandExt;
     let file = lock(dir)?;
     if file.try_lock().is_err() {
+        // Upgrade only the old worker protocol, without delaying the first window.
+        static UPGRADE: std::sync::Once = std::sync::Once::new();
+        if fs::read(dir.join("worker.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Endpoint>(&b).ok())
+            .is_some_and(|e| !e.performance)
+        {
+            let path = dir.to_owned();
+            UPGRADE.call_once(|| {
+                thread::spawn(move || {
+                    request_restart(&path);
+                    if Settings::read(&path).is_ok_and(|cfg| cfg.enabled) {
+                        let _ = launch(&path);
+                    }
+                });
+            });
+        }
         return Ok(());
     }
     drop(file);
@@ -122,6 +175,8 @@ fn nonce() -> io::Result<String> {
 }
 #[derive(Serialize, Deserialize)]
 struct Endpoint {
+    #[serde(default)]
+    performance: bool,
     pipe: String,
     key: String,
 }
@@ -158,6 +213,8 @@ pub(super) struct Answer {
     pub status: Status,
     pub settings: Settings,
     pub unavailable: Vec<PathBuf>,
+    #[serde(default)]
+    pub diagnostics: Vec<performance::Stats>,
 }
 async fn write<T: Serialize>(pipe: &mut (impl AsyncWriteExt + Unpin), value: &T) -> io::Result<()> {
     let data = serde_json::to_vec(value)?;
@@ -232,11 +289,18 @@ fn lookup_folders(settings: &Settings, sources: &Sources, paths: &[PathBuf]) -> 
         for (i, key) in matches {
             result[i] = match db.folders.get(key) {
                 _ if status.offline => FolderSize::Unavailable,
-                Some(n) if settings.paused || status.scanning || status.unwatched > 0 => {
+                Some(n)
+                    if source.pause.load(Relaxed)
+                        || settings.paused
+                        || status.scanning
+                        || status.unwatched > 0 =>
+                {
                     FolderSize::Estimated(n)
                 }
                 Some(n) => FolderSize::Indexed(n),
-                None if status.scanning && !settings.paused => FolderSize::Pending,
+                None if status.scanning && !settings.paused && !source.pause.load(Relaxed) => {
+                    FolderSize::Pending
+                }
                 None => FolderSize::Unavailable,
             };
         }
@@ -309,6 +373,11 @@ fn answer(settings: Settings, sources: Sources, req: Request) -> Answer {
     let mut stamp = std::collections::hash_map::DefaultHasher::new();
     use std::hash::{Hash, Hasher};
     for (p, s) in &sources {
+        if req.filter == Filter::default() && req.known.is_none() {
+            result
+                .diagnostics
+                .push(s.activity.lock().unwrap().stats(p, s));
+        }
         p.hash(&mut stamp);
         s.revision.load(Relaxed).hash(&mut stamp);
         let st = s.status.lock().unwrap().clone();
@@ -347,12 +416,12 @@ fn answer(settings: Settings, sources: Sources, req: Request) -> Answer {
     result.elapsed = start.elapsed();
     result
 }
-fn cache(dir: &Path, root: &Path) -> PathBuf {
+pub(super) fn cache(dir: &Path, root: &Path) -> PathBuf {
     let hash = Sha256::digest(root.to_string_lossy().as_bytes());
     let id = hash.iter().map(|b| format!("{b:02x}")).collect::<String>();
     dir.join(format!("{id}.names"))
 }
-fn sync(dir: &Path, sources: &mut Sources, cfg: &Settings, rebuild: bool) {
+pub(super) fn sync(dir: &Path, sources: &mut Sources, cfg: &Settings, rebuild: bool) {
     sources.retain(|p, s| {
         if cfg.roots.contains(p) {
             return true;
@@ -367,9 +436,12 @@ fn sync(dir: &Path, sources: &mut Sources, cfg: &Settings, rebuild: bool) {
         return;
     }
     for path in &cfg.roots {
+        let ctrl = Arc::new(performance::Control::new(&cfg.policy, path));
+        let paused = cfg.paused || ctrl.command.paused;
         let s = sources.entry(path.clone()).or_insert_with(|| {
             let shared = Arc::new(Shared::default());
-            shared.pause.store(cfg.paused, Relaxed);
+            shared.pause.store(paused, Relaxed);
+            *shared.control.write().unwrap() = ctrl.clone();
             shared.status.lock().unwrap().scanning = true;
             let s = shared.clone();
             let root = path.clone();
@@ -377,7 +449,7 @@ fn sync(dir: &Path, sources: &mut Sources, cfg: &Settings, rebuild: bool) {
             thread::spawn(move || {
                 // Disconnected volumes must never stall unrelated sources or expose stale hits.
                 while !s.stop.load(Relaxed) {
-                    if !s.pause.load(Relaxed) && accessible(&root) {
+                    if accessible(&root) {
                         s.status.lock().unwrap().offline = false;
                         run(vec![root], file, s);
                         return;
@@ -400,7 +472,14 @@ fn sync(dir: &Path, sources: &mut Sources, cfg: &Settings, rebuild: bool) {
             });
             shared
         });
-        if s.pause.swap(cfg.paused, Relaxed) && !cfg.paused || rebuild {
+        let old = std::mem::replace(&mut *s.control.write().unwrap(), ctrl.clone());
+        let rescan = old.policy.skip_build != ctrl.policy.skip_build
+            || old.policy.exclude != ctrl.policy.exclude
+            || old.command.rebuild != ctrl.command.rebuild;
+        if old.command.compact != ctrl.command.compact || rescan {
+            s.optimize.store(true, Relaxed);
+        }
+        if s.pause.swap(paused, Relaxed) && !paused || rebuild || rescan {
             s.rebuild.store(true, Relaxed);
         }
     }
@@ -465,6 +544,7 @@ async fn serve(dir: &Path) -> io::Result<()> {
         return Ok(());
     }
     let ep = Endpoint {
+        performance: true,
         pipe: nonce()?,
         key: nonce()?,
     };
@@ -478,15 +558,21 @@ async fn serve(dir: &Path) -> io::Result<()> {
     let mut sources = Sources::new();
     sync(dir, &mut sources, &cfg, false);
     let restart = dir.join(format!("restart-{}", ep.pipe));
-    let mut tick = tokio::time::interval(Duration::from_millis(500));
+    let config_file = dir.join("settings.json");
+    let mut last_write = None;
+    let mut tick = tokio::time::interval(Duration::from_millis(750));
     loop {
         tokio::select! {
             _=tick.tick()=>{
                 if restart.exists(){break}
-                let Ok(next)=Settings::read(dir)else{break};
-                if next!=cfg{
-                    sync(dir,&mut sources,&next,next.rebuild!=cfg.rebuild);
-                    cfg=next;
+                let Ok(stamp)=fs::metadata(&config_file).and_then(|m|m.modified())else{break};
+                if Some(stamp)!=last_write{
+                    let Ok(next)=Settings::read(dir)else{break};
+                    if next!=cfg{
+                        sync(dir,&mut sources,&next,next.rebuild!=cfg.rebuild);
+                        cfg=next;
+                    }
+                    last_write=Some(stamp);
                 }
                 if !cfg.enabled{break}
                 tray.update(sources.values().cloned(),cfg.paused);

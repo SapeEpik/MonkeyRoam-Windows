@@ -255,7 +255,7 @@ impl Sharing {
         });
         if self.loading.is_some() {
             ui.horizontal(|ui| {
-                ui.spinner();
+                crate::progress::busy(ui);
                 ui.weak("Reading Windows settings…");
             });
         }

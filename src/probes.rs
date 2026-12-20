@@ -6,7 +6,7 @@ use eframe::egui::Context;
 use std::{
     collections::{HashMap, HashSet},
     fs, io,
-    os::windows::{ffi::OsStrExt, io::AsRawHandle},
+    os::windows::io::AsRawHandle,
     path::{Path, PathBuf},
     sync::mpsc::{self, Receiver, TryRecvError},
     thread::{self, JoinHandle},
@@ -82,7 +82,8 @@ pub(super) fn probe(path: &Path) -> State {
     }
     // A readable share may withhold quota information. Use available-to-user
     // and total-to-user from the same API call, not raw server disk free space.
-    let mut name: Vec<u16> = path.as_os_str().encode_wide().collect();
+    let mut name = crate::transfer::file_path(path);
+    name.pop();
     if name.last() != Some(&92) {
         name.push(92);
     }

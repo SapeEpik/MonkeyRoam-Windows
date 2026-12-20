@@ -248,7 +248,7 @@ impl Editor {
         }
         if self.rx.is_some() {
             ui.horizontal(|ui| {
-                ui.spinner();
+                crate::progress::busy(ui);
                 ui.weak(if self.applying {
                     "Creating share…"
                 } else {

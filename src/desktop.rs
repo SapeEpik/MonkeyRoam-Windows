@@ -8,15 +8,8 @@ use windows::{
     core::PCWSTR,
     Win32::{Foundation::SIZE, Graphics::Gdi::*, System::Com::*, UI::Shell::*},
 };
-fn known(id: &windows::core::GUID) -> Option<PathBuf> {
-    unsafe {
-        let p = SHGetKnownFolderPath(id, KF_FLAG_DONT_VERIFY, None).ok()?;
-        let path = std::ffi::OsString::from_wide(p.as_wide());
-        CoTaskMemFree(Some(p.0.cast()));
-        Some(path.into())
-    }
-}
 fn roots() -> Option<&'static (PathBuf, PathBuf)> {
+    use crate::shell::known;
     static PAIR: std::sync::OnceLock<Option<(PathBuf, PathBuf)>> = std::sync::OnceLock::new();
     PAIR.get_or_init(|| Some((known(&FOLDERID_Desktop)?, known(&FOLDERID_PublicDesktop)?)))
         .as_ref()
@@ -69,7 +62,7 @@ pub(crate) fn local_file(path: &Path) -> bool {
 fn wide(path: &Path) -> Vec<u16> {
     path.as_os_str().encode_wide().chain([0]).collect()
 }
-fn resource(buf: &[u16], index: i32) -> Option<egui::ColorImage> {
+pub(crate) fn resource(buf: &[u16], index: i32) -> Option<egui::ColorImage> {
     use windows::Win32::UI::WindowsAndMessaging::*;
     let path = PathBuf::from(std::ffi::OsString::from_wide(
         &buf[..buf.iter().position(|v| *v == 0)?],
@@ -147,7 +140,7 @@ pub fn video_frame(path: &Path, side: i32) -> Option<egui::ColorImage> {
         result
     }
 }
-fn pixels(bitmap: HBITMAP) -> Option<egui::ColorImage> {
+pub(crate) fn pixels(bitmap: HBITMAP) -> Option<egui::ColorImage> {
     unsafe {
         let mut info = BITMAP::default();
         if GetObjectW(

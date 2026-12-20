@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
-//! User-initiated updates from the public stable GitHub channel only.
+//! User-initiated updates from the private stable GitHub channel only.
 use crate::{egui, signing};
 const BAD_SIGNATURE: &str =
-    "Terminal Monkey signature missing or invalid. Orbit was left unchanged.";
+    "Terminal Monkey signature missing or invalid. MonkeyRoam was left unchanged.";
 use reqwest::{
     blocking::{Client, Response},
     redirect::Policy,
@@ -13,9 +13,9 @@ use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
-    os::windows::{ffi::OsStrExt, fs::OpenOptionsExt},
+    os::windows::{ffi::OsStrExt, fs::OpenOptionsExt, process::CommandExt},
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
     sync::{
         atomic::{AtomicU64, Ordering},
         mpsc, Arc,
@@ -26,7 +26,7 @@ use windows::{
     core::{w, PCWSTR},
     Win32::Storage::FileSystem::*,
 };
-
+use zeroize::Zeroizing;
 type Result<T> = std::result::Result<T, String>;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const API: &str = "https://api.github.com/repos/SapeEpik/MonkeyRoam-Windows/releases";
@@ -39,7 +39,7 @@ const MACHINE: &[u8; 6] = b"PE\0\0\x64\xaa";
 #[cfg(target_arch = "x86_64")]
 const MACHINE: &[u8; 6] = b"PE\0\0\x64\x86";
 const LIMIT: u64 = 128 * 1024 * 1024;
-const AUTH: &str = "GitHub release unavailable or rate limited. Try again later.";
+const AUTH: &str = "Sign in to GitHub with repository access or use a read-only token.";
 const INVALID: &str = "Invalid release metadata. No changes were made.";
 const NET: &str = "GitHub request failed. Check your connection and try again.";
 
@@ -129,9 +129,38 @@ fn parse(raw: &[u8], current: &str) -> Result<Option<Candidate>> {
     }))
 }
 
+// Use the installed GitHub sign-in helper directly, never a repository's git config.
+fn github() -> Result<Zeroizing<String>> {
+    let mut proc = Command::new(r"C:\Program Files\Git\mingw64\bin\git-credential-manager.exe")
+        .current_dir(r"C:\Program Files\Git")
+        .arg("get")
+        .creation_flags(0x08000000)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "Git Credential Manager unavailable. Use a read-only GitHub token below.")?;
+    proc.stdin
+        .take()
+        .ok_or(AUTH)?
+        .write_all(b"protocol=https\nhost=github.com\n\n")
+        .map_err(|_| AUTH)?;
+    let output = proc.wait_with_output().map_err(|_| AUTH)?;
+    let secret = Zeroizing::new(output.stdout);
+    if !output.status.success() {
+        return Err(AUTH.into());
+    }
+    let token = std::str::from_utf8(&secret)
+        .map_err(|_| AUTH)?
+        .lines()
+        .find_map(|s| s.strip_prefix("password="))
+        .filter(|s| !s.is_empty())
+        .ok_or(AUTH)?;
+    Ok(Zeroizing::new(token.to_owned()))
+}
 fn http() -> Result<Client> {
     Client::builder()
-        .user_agent(concat!("Orbit/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("MonkeyRoam/", env!("CARGO_PKG_VERSION")))
         .https_only(true)
         .redirect(Policy::none())
         .referer(false)
@@ -155,7 +184,7 @@ fn asset_url(url: &str) -> Result<Url> {
     }
     Ok(u)
 }
-fn get(id: Option<u64>) -> Result<Response> {
+fn get(token: &str, id: Option<u64>) -> Result<Response> {
     let client = http()?;
     let (path, accept) = match id {
         None => ("latest".to_owned(), "application/vnd.github+json"),
@@ -164,6 +193,7 @@ fn get(id: Option<u64>) -> Result<Response> {
     let mut r = client
         .get(format!("{API}/{path}"))
         .header("Accept", accept)
+        .bearer_auth(token)
         .send()
         .map_err(|_| NET)?;
     if id.is_some() && r.status().is_redirection() {
@@ -173,7 +203,7 @@ fn get(id: Option<u64>) -> Result<Response> {
                 .and_then(|h| h.to_str().ok())
                 .ok_or(INVALID)?,
         )?;
-
+        // Never forward the GitHub bearer token to storage.
         r = client.get(url).send().map_err(|_| NET)?;
     }
     match r.status().as_u16() {
@@ -182,9 +212,9 @@ fn get(id: Option<u64>) -> Result<Response> {
         _ => Err(NET.into()),
     }
 }
-fn check(current: &str) -> Result<Option<Candidate>> {
+fn check(token: &str, current: &str) -> Result<Option<Candidate>> {
     let mut json = Vec::new();
-    get(None)?
+    get(token, None)?
         .take(1024 * 1024 + 1)
         .read_to_end(&mut json)
         .map_err(|_| NET)?;
@@ -193,7 +223,7 @@ fn check(current: &str) -> Result<Option<Candidate>> {
     }
     let mut candidate = parse(&json, current)?;
     if let Some(c) = &mut candidate {
-        get(Some(c.sig_id))?
+        get(token, Some(c.sig_id))?
             .take(signing::LENGTH as u64 + 1)
             .read_to_end(&mut c.signature)
             .map_err(|_| NET)?;
@@ -253,7 +283,7 @@ fn validate(data: &[u8], c: &Candidate) -> Result<()> {
 }
 fn validate_binary(data: &[u8], c: &Candidate) -> Result<()> {
     if data.len() as u64 != c.size || digest(data) != c.hash {
-        return Err("Update size or SHA-256 mismatch. Orbit was left unchanged.".into());
+        return Err("Update size or SHA-256 mismatch. MonkeyRoam was left unchanged.".into());
     }
     let offset = data
         .get(60..64)
@@ -308,7 +338,7 @@ fn stage(target: &Path, c: &Candidate, mut input: impl Read, count: &AtomicU64) 
         .write(true)
         .share_mode(0)
         .open(&path)
-        .map_err(|_| "Orbit needs a writable installation folder.")?;
+        .map_err(|_| "MonkeyRoam needs a writable installation folder.")?;
     let mut tmp = Stage { path, guard: None };
     let saved = file.write_all(&bytes).and_then(|_| file.sync_all());
     drop(file);
@@ -341,7 +371,7 @@ fn swap(
     launch: impl FnOnce(&Path) -> io::Result<()>,
 ) -> Result<()> {
     move_new(target, backup)
-        .map_err(|_| "Cannot move Orbit. Close other copies and check folder permissions.")?;
+        .map_err(|_| "Cannot move MonkeyRoam. Close other copies and check folder permissions.")?;
     let restore = || {
         move_new(backup, target).map_err(|_| {
             format!(
@@ -382,7 +412,7 @@ fn launch_verified(path: &Path, c: &Candidate) -> io::Result<()> {
 fn install(tmp: &mut Stage, c: &Candidate) -> Result<()> {
     let target = std::env::current_exe().map_err(|_| INVALID)?;
     if file_version(&target)? != version(VERSION)? {
-        return Err("Orbit has changed. Reopen the current copy.".into());
+        return Err("MonkeyRoam has changed. Reopen the current copy.".into());
     }
     let backup = target.with_extension(format!("previous-{VERSION}.exe"));
     if backup.exists() {
@@ -412,7 +442,7 @@ enum Step {
     #[default]
     Idle,
     Current,
-    Available(Candidate),
+    Available(Candidate, Zeroizing<String>),
     Ready(Candidate, Stage),
     Error(String),
 }
@@ -423,22 +453,18 @@ pub(crate) struct Updates {
     work: Option<mpsc::Receiver<Step>>,
     bytes: Arc<AtomicU64>,
     total: u64,
-
+    token: Zeroizing<String>,
+    manual: bool,
     error: String,
     restarting: bool,
 }
-fn download_percent(bytes: u64, total: u64) -> Option<u64> {
-    (total != 0).then(|| (u128::from(bytes.min(total)) * 100 / u128::from(total)) as u64)
-}
-
+use crate::progress::percent as download_percent;
 pub(crate) fn update_bar(ui: &mut egui::Ui, bytes: u64, total: u64) {
-    use egui::{pos2, vec2, Align2, Color32 as C, FontId, Rect};
-    let accent = crate::view::accent();
     let percent = download_percent(bytes, total);
     let status = match percent {
         None => "Checking GitHub…".to_owned(),
         Some(100) => "Verifying update…".to_owned(),
-        Some(p) => format!("Downloading Orbit   {p}%"),
+        Some(p) => format!("Downloading MonkeyRoam   {p}%"),
     };
     ui.horizontal_wrapped(|ui| {
         ui.label(egui::RichText::new(&status).color(crate::view::ink()));
@@ -450,63 +476,7 @@ pub(crate) fn update_bar(ui: &mut egui::Ui, bytes: u64, total: u64) {
             ));
         }
     });
-    let (r, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), 26.), egui::Sense::hover());
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::ProgressIndicator, true, &status)
-    });
-    if !ui.is_rect_visible(r) || r.width() < 30. {
-        return;
-    }
-    let painter = ui.painter_at(r);
-    let track = r.shrink2(vec2(0., 2.));
-    painter.rect_filled(track, 4., C::from_rgb(12, 14, 20));
-    let phase = ui.input(|i| (i.time * 10.) as usize);
-    let ratio = if total == 0 {
-        1. - ((phase % 40) as f32 / 20. - 1.).abs()
-    } else {
-        bytes.min(total) as f32 / total as f32
-    };
-    let x = track.left() + 8. + (track.width() - 16.) * ratio;
-    let y = r.center().y;
-    let left = if total == 0 {
-        (x - 60.).max(track.left())
-    } else {
-        track.left()
-    };
-    let fill = Rect::from_min_max(pos2(left, track.top()), pos2(x, track.bottom()));
-    painter.rect_filled(fill, 4., accent.gamma_multiply(0.17));
-    let count = ((track.width() - 16.) / 9.).floor() as usize;
-    let glyphs = ["·", "–", "+", "×", "=", "5", "8", "0", "@", "#"];
-    for i in 0..count {
-        let cx = track.left() + 8. + i as f32 * 9.;
-        let distance = x - cx;
-        let (glyph, color) = if cx < left || distance < 0. {
-            ("·", crate::view::muted().gamma_multiply(0.35))
-        } else {
-            let heat = (1. - distance / 145.).clamp(0., 1.);
-            let noise = (i.wrapping_mul(17) ^ ((i + phase) / 3)) % 3;
-            (
-                glyphs[(heat * 7.) as usize + noise],
-                accent.gamma_multiply(0.55 + 0.45 * heat),
-            )
-        };
-        painter.text(
-            pos2(cx, y),
-            Align2::CENTER_CENTER,
-            glyph,
-            FontId::monospace(14.),
-            color,
-        );
-    }
-    let marker = Rect::from_center_size(pos2(x, y), vec2(16., 26.));
-    painter.rect_filled(marker, 4., accent);
-    painter.rect_filled(marker.shrink(2.), 3., C::from_gray(242));
-    painter.rect_filled(
-        Rect::from_center_size(pos2(x, y), vec2(2., 9.)),
-        1.,
-        C::from_gray(26),
-    );
+    crate::progress::bar(ui, &status, bytes, total, true);
 }
 #[test]
 fn progress_handles_check_download_and_verification() {
@@ -593,19 +563,43 @@ impl Updates {
                 if matches!(self.step, Step::Current) {
                     ui.label("You’re up to date.");
                 }
-                ui.weak("Updates come from signed public GitHub releases.");
-                if ui.button("Check for updates").clicked() {
+                ui.weak("Private GitHub releases · Use Git Credential Manager or a token with read-only Contents access.");
+                if ui
+                    .checkbox(&mut self.manual, "Use a temporary GitHub token")
+                    .changed()
+                {
+                    self.token = Default::default();
+                }
+                if self.manual {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut *self.token)
+                            .password(true)
+                            .hint_text("Token for SapeEpik/MonkeyRoam-Windows"),
+                    );
+                }
+                if ui
+                    .add_enabled(
+                        !self.manual || !self.token.trim().is_empty(),
+                        egui::Button::new("Check for updates"),
+                    )
+                    .clicked()
+                {
+                    let token = self.manual.then(|| std::mem::take(&mut self.token));
                     self.start(0, move |_| {
-                        Ok(match check(VERSION)? {
+                        let key = match token {
+                            Some(k) => k,
+                            None => github()?,
+                        };
+                        Ok(match check(key.trim(), VERSION)? {
                             None => Step::Current,
-                            Some(c) => Step::Available(c),
+                            Some(c) => Step::Available(c, key),
                         })
                     });
                 }
             }
-            Step::Available(c) => {
+            Step::Available(c, token) => {
                 ui.label(format!(
-                    "Orbit {} is available · {:.1} MB",
+                    "MonkeyRoam {} is available · {:.1} MB",
                     c.version,
                     c.size as f64 / 1e6
                 ));
@@ -614,7 +608,7 @@ impl Updates {
                         "Pinned certificate SHA-256\n{}",
                         signing::fingerprint()
                     ));
-                ui.weak("Orbit will verify the download, keep a backup and restart automatically. Keep Settings open until Orbit restarts.");
+                ui.weak("MonkeyRoam will verify the download, keep a backup and restart automatically. Keep Settings open until MonkeyRoam restarts.");
                 if let Some(reason) = blocked {
                     ui.label(reason);
                 }
@@ -623,18 +617,18 @@ impl Updates {
                     .clicked()
                 {
                     let c = c.clone();
-
+                    let key = std::mem::take(token);
                     self.step = Step::Idle;
                     self.start(c.size, move |count| {
                         let target = std::env::current_exe().map_err(|_| INVALID)?;
-                        let tmp = stage(&target, &c, get(Some(c.id))?, count)?;
+                        let tmp = stage(&target, &c, get(key.trim(), Some(c.id))?, count)?;
                         Ok(Step::Ready(c, tmp))
                     });
                 }
             }
             Step::Ready(c, _) => {
                 ui.label(format!(
-                    "Orbit {} · Terminal Monkey and SHA-256 verified",
+                    "MonkeyRoam {} · Terminal Monkey and SHA-256 verified",
                     c.version
                 ));
                 if let Some(reason) = blocked {
@@ -859,7 +853,7 @@ mod tests {
     }
     fn temp() -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "Orbit update {:032x}",
+            "MonkeyRoam update {:032x}",
             unsafe { windows::Win32::System::Com::CoCreateGuid() }
                 .unwrap()
                 .to_u128()
@@ -941,7 +935,7 @@ mod tests {
     #[test]
     fn collision_missing_stage_failed_restart_and_success() {
         let dir = temp();
-        let old = dir.join("Orbit portable.exe");
+        let old = dir.join("MonkeyRoam portable.exe");
         let backup = dir.join("previous.exe");
         let mut tmp = Stage {
             path: dir.join("update.tmp"),
@@ -982,19 +976,19 @@ mod tests {
         fs::remove_dir(dir).unwrap();
     }
     #[test]
-    #[ignore = "downloads the latest public release"]
-    fn public_release() {
+    #[ignore = "uses the installed GitHub sign-in for a private release download"]
+    fn private_release() {
         if std::env::var("ORBIT_TEST_UPDATE").as_deref() != Ok("1") {
             return;
         }
-
-        let c = check("0.11.2").unwrap().unwrap();
+        let key = github().unwrap();
+        let c = check(&key, "0.11.2").unwrap().unwrap();
         let dir = temp();
         let target = dir.join("Orbit.exe");
         let count = AtomicU64::default();
-        let tmp = stage(&target, &c, get(Some(c.id)).unwrap(), &count).unwrap();
+        let tmp = stage(&target, &c, get(&key, Some(c.id)).unwrap(), &count).unwrap();
         println!(
-            "Verified Orbit {} ({} bytes), SHA-256 {}",
+            "Verified MonkeyRoam {} ({} bytes), SHA-256 {}",
             c.version, c.size, c.hash
         );
         assert_eq!(count.load(Ordering::Relaxed), c.size);

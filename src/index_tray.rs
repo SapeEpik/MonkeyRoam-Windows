@@ -61,7 +61,7 @@ unsafe fn menu(hwnd: HWND, paused: bool, status: &str) -> windows::core::Result<
 unsafe fn populate(popup: HMENU, paused: bool, status: &str) -> windows::core::Result<()> {
     AppendMenuW(popup, MF_GRAYED, 0, &HSTRING::from(status))?;
     AppendMenuW(popup, MF_SEPARATOR, 0, None)?;
-    AppendMenuW(popup, MF_STRING, SEARCH, w!("Search Orbit"))?;
+    AppendMenuW(popup, MF_STRING, SEARCH, w!("Search files"))?;
     AppendMenuW(popup, MF_STRING, LOCATIONS, w!("Index locations…"))?;
     AppendMenuW(popup, MF_SEPARATOR, 0, None)?;
     AppendMenuW(
@@ -77,7 +77,9 @@ unsafe fn populate(popup: HMENU, paused: bool, status: &str) -> windows::core::R
     AppendMenuW(popup, MF_STRING, REBUILD, w!("Rebuild index"))?;
     AppendMenuW(
         popup,
-        if startup::enabled() {
+        if crate::STORE_BUILD {
+            MF_GRAYED
+        } else if startup::enabled() {
             MF_CHECKED
         } else {
             MF_STRING
@@ -90,7 +92,11 @@ unsafe fn populate(popup: HMENU, paused: bool, status: &str) -> windows::core::R
         popup,
         MF_STRING,
         STOP,
-        w!("Stop indexer and disable startup"),
+        if crate::STORE_BUILD {
+            w!("Stop indexer")
+        } else {
+            w!("Stop indexer and disable startup")
+        },
     )?;
     Ok(())
 }
@@ -149,7 +155,7 @@ impl Tray {
         } else {
             "Indexed"
         };
-        let mut label = format!("Orbit · {state} · {count} items");
+        let mut label = format!("MonkeyRoam · {state} · {count} items");
         if offline > 0 {
             label.push_str(&format!(" · {offline} unavailable"))
         }
@@ -170,7 +176,7 @@ unsafe fn run_icon(done: &AtomicBool, status: &Mutex<String>) -> windows::core::
     let hwnd = CreateWindowExW(
         WS_EX_TOOLWINDOW,
         w!("STATIC"),
-        w!("Orbit Indexer"),
+        w!("MonkeyRoam Indexer"),
         WS_POPUP,
         0,
         0,
@@ -201,7 +207,7 @@ unsafe fn run_icon(done: &AtomicBool, status: &Mutex<String>) -> windows::core::
         if refresh == 0 {
             let label = status.lock().unwrap().clone();
             let label = if label.is_empty() {
-                "Orbit · Starting indexer".to_string()
+                "MonkeyRoam · Starting indexer".to_string()
             } else {
                 label
             };
@@ -239,7 +245,7 @@ unsafe fn run_icon(done: &AtomicBool, status: &Mutex<String>) -> windows::core::
                     MessageBoxW(
                         hwnd,
                         &HSTRING::from(e.to_string()),
-                        w!("Orbit Indexer"),
+                        w!("MonkeyRoam Indexer"),
                         MB_OK | MB_ICONERROR,
                     );
                 }
@@ -258,7 +264,7 @@ unsafe fn run_icon(done: &AtomicBool, status: &Mutex<String>) -> windows::core::
 pub(super) fn visible(pid: u32) -> bool {
     unsafe {
         let mut prev = HWND::default();
-        while let Ok(hwnd) = FindWindowExW(None, prev, w!("STATIC"), w!("Orbit Indexer")) {
+        while let Ok(hwnd) = FindWindowExW(None, prev, w!("STATIC"), w!("MonkeyRoam Indexer")) {
             let mut owner = 0;
             GetWindowThreadProcessId(hwnd, Some(&mut owner));
             if owner == pid {
@@ -283,7 +289,7 @@ mod tests {
         for paused in [true, false] {
             unsafe {
                 let popup = CreatePopupMenu().unwrap();
-                populate(popup, paused, "Orbit · 3 items").unwrap();
+                populate(popup, paused, "MonkeyRoam · 3 items").unwrap();
                 assert_eq!(GetMenuItemCount(popup), 10);
                 for (pos, id) in [
                     (2, SEARCH),

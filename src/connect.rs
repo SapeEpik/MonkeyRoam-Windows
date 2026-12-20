@@ -132,18 +132,18 @@ impl Connect {
             });
             ui.separator();
             ui.checkbox(&mut self.prompt,"Sign in with a different account");
-            ui.label(RichText::new("Windows manages sign-in. Orbit saves only the shortcut name and folder.").color(dim));
+            ui.label(RichText::new("Windows manages sign-in. The app saves only the shortcut name and folder.").color(dim));
             if !network.error.is_empty(){ui.add(egui::Label::new(RichText::new(&network.error).color(ui.visuals().error_fg_color)).truncate()).on_hover_text(&network.error);}
             ui.horizontal(|ui|{
                 if ui.add(egui::Button::new(RichText::new("Use the Windows dialog…").color(accent)).frame(false)).clicked(){next=Some(Next::Connect(true));}
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
                     if primary(ui,"Connect",accent,99.,height){next=Some(Next::Connect(false));}
                     if ui.add_sized([80.,height],egui::Button::new("Cancel")).clicked(){next=Some(Next::Close);}
-                    if ui.add_enabled(!network.blocked,egui::Button::new("Save only").min_size(egui::vec2(82.,height))).on_hover_text("Save a shortcut without mapping a drive. Orbit checks saved locations in the background.").clicked(){next=Some(Next::Save);}
+                    if ui.add_enabled(!network.blocked,egui::Button::new("Save only").min_size(egui::vec2(82.,height))).on_hover_text("Save a shortcut without mapping a drive. The app checks saved locations in the background.").clicked(){next=Some(Next::Save);}
                 });
             });
         });
-        if busy{ui.horizontal(|ui|{ui.spinner();ui.label("Waiting for Windows…");});}
+        if busy{ui.horizontal(|ui|{crate::progress::busy(ui);ui.label("Waiting for Windows…");});}
     });
         if !busy && !network.remote.busy() && modal.should_close() {
             return Some(Next::Close);

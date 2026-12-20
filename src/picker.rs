@@ -11,6 +11,9 @@ use std::{
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mode {
+    Archive,
+    Application,
+    Compare,
     Disk,
     Wallpaper,
     Upload,
@@ -19,9 +22,12 @@ pub(crate) enum Mode {
 impl Mode {
     fn accepts(self, path: &Path) -> bool {
         match self {
+            Self::Application => path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("exe")),
             Self::Folder => false,
             Self::Disk => image_type(path).is_some(),
-            Self::Upload => true,
+            Self::Compare | Self::Upload | Self::Archive => true,
             Self::Wallpaper => path
                 .extension()
                 .and_then(|e| e.to_str())
@@ -104,8 +110,11 @@ impl Picker {
                 .into_iter()
                 .find(|p| drive_menu::folder_location(p))
                 .map(Path::to_owned)
+                .or_else(|| shell::known(&windows::Win32::UI::Shell::FOLDERID_Profile))
                 .or_else(|| std::env::var_os("USERPROFILE").map(PathBuf::from))
-                .unwrap_or_else(|| PathBuf::from(r"C:\"));
+                .filter(|p| p.is_absolute())
+                .or_else(|| drives.first().map(|d| d.0.clone()))
+                .unwrap_or_default();
             picker.go(ctx, start);
         }
         let modal =
@@ -144,6 +153,14 @@ impl Picker {
         let screen = ui.ctx().screen_rect();
         ui.set_width((screen.width() - 48.).clamp(300., 620.));
         let (title, hint) = match self.mode {
+            Mode::Compare => (
+                "Compare file hash",
+                "Choose a file to compare using SHA-256.",
+            ),
+            Mode::Application => (
+                "Choose another app",
+                "Browse or search for a trusted Windows application (.exe).",
+            ),
             Mode::Disk => (
                 "Choose disk image",
                 "ISO, VHD or VHDX  ·  Review before mounting",
@@ -151,6 +168,10 @@ impl Picker {
             Mode::Wallpaper => (
                 "Choose background image",
                 "PNG, JPEG, BMP, GIF, ICO or WebP",
+            ),
+            Mode::Archive => (
+                "Add file to archive",
+                "Choose a file to include in the new copy.",
             ),
             Mode::Upload => (
                 "Choose file to upload",
@@ -245,7 +266,7 @@ impl Picker {
                 return;
             }
             if self.pending.is_some() {
-                ui.spinner();
+                crate::progress::busy(ui);
                 return;
             }
             match &self.rows {
@@ -255,9 +276,10 @@ impl Picker {
                 Ok(rows) if rows.is_empty() => {
                     ui.weak(match self.mode {
                         Mode::Folder => "No subfolders. You can select this folder.",
+                        Mode::Application => "No folders or applications here.",
                         Mode::Disk => "No folders or disk images here.",
                         Mode::Wallpaper => "No folders or supported images here.",
-                        Mode::Upload => "This folder is empty.",
+                        Mode::Upload | Mode::Compare | Mode::Archive => "This folder is empty.",
                     });
                 }
                 Ok(rows) => {
@@ -273,14 +295,28 @@ impl Picker {
                                     );
                                     let (glyph, tint) = if row.folder {
                                         ("\u{e8b7}", Color32::GOLD)
+                                    } else if self.mode == Mode::Application {
+                                        ("\u{e74c}", Color32::LIGHT_BLUE)
                                     } else if self.mode == Mode::Wallpaper {
                                         ("\u{eb9f}", Color32::LIGHT_GREEN)
-                                    } else if self.mode == Mode::Upload {
+                                    } else if matches!(
+                                        self.mode,
+                                        Mode::Upload | Mode::Compare | Mode::Archive
+                                    ) {
                                         ("\u{e8a5}", Color32::LIGHT_BLUE)
                                     } else {
                                         ("\u{eda2}", Color32::LIGHT_BLUE)
                                     };
-                                    view::symbol(ui, r.center(), glyph, 17., tint);
+                                    if !row.folder
+                                        || !crate::thumbs::folders::paint(
+                                            ui,
+                                            &self.at.join(&row.name),
+                                            r.center(),
+                                            18.,
+                                        )
+                                    {
+                                        view::symbol(ui, r.center(), glyph, 17., tint);
+                                    }
                                     let button =
                                         egui::SelectableLabel::new(false, RichText::new(&row.name));
                                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
@@ -404,5 +440,15 @@ fn filters_and_invalid_paths() {
     }
     for invalid in [r"..\folder", r"\\.\C:", r"C:relative"] {
         assert!(list(Path::new(invalid), Mode::Folder).is_err());
+    }
+}
+
+#[test]
+fn application_picker_only_offers_executables() {
+    for name in ["Writer.exe", "My App.EXE"] {
+        assert!(Mode::Application.accepts(Path::new(name)));
+    }
+    for name in ["Writer.exe.txt", "app.cmd", "app.lnk", "app.exe.bat"] {
+        assert!(!Mode::Application.accepts(Path::new(name)));
     }
 }

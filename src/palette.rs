@@ -7,6 +7,8 @@ pub(super) struct Palette {
     pub graphite: bool,
     pub contrast: bool,
     pub frosted: bool,
+    // Blurring app content does not require the desktop compositor to be active.
+    pub backdrop: bool,
     pub glass: u8,
     pub opacity: u8,
     pub accent: Option<[u8; 3]>,
@@ -18,7 +20,7 @@ thread_local! {
     static ACTIVE: Cell<Palette> = const { Cell::new(Palette {
         graphite: false,
         contrast: false,
-        frosted:false, glass: 100,
+        frosted:false, backdrop:false, glass: 100,
         opacity: 85,accent:None,dark:0,
     }) };
 }
@@ -26,6 +28,9 @@ pub(super) fn current() -> Palette {
     ACTIVE.get()
 }
 impl Palette {
+    pub fn monkey_home(self) -> bool {
+        !self.contrast && self.dark == crate::personalization::MONKEY_HOME
+    }
     pub fn strength(self) -> f32 {
         f32::from(self.glass) / 100.
     }
@@ -49,6 +54,9 @@ impl Palette {
         let tint = match self.dark {
             1 => tint.lerp_to_gamma(C::BLACK, 0.8),
             2 => tint.lerp_to_gamma(C::from_rgb(58, 62, 69), 0.52),
+            crate::personalization::MONKEY_HOME => {
+                tint.lerp_to_gamma(C::from_rgb(16, 25, 48), 0.74)
+            }
             _ => tint,
         };
         C::from_rgba_unmultiplied(
@@ -76,6 +84,12 @@ pub(crate) fn configure(
     let look = Palette {
         graphite,
         contrast,
+        backdrop: !contrast
+            && glass > 0
+            && ctx.data(|d| {
+                d.get_temp::<bool>(egui::Id::new("app-blur"))
+                    .unwrap_or_default()
+            }),
         frosted: !contrast
             && glass > 0
             && ctx.data(|d| {

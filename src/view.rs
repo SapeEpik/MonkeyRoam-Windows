@@ -1,4 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
+#[path = "explorer.rs"]
+pub(crate) mod explorer;
+#[path = "floating.rs"]
+pub(crate) mod floating;
+#[path = "sidebar.rs"]
+mod sidebar;
 use super::*;
 #[path = "drive_tree.rs"]
 pub(crate) mod drive_tree;
@@ -8,6 +14,8 @@ mod folder_bar;
 pub(crate) mod horizon;
 #[path = "layouts.rs"]
 mod layouts;
+#[path = "locations.rs"]
+pub(crate) mod locations;
 #[path = "pane_sizes.rs"]
 mod pane_sizes;
 #[path = "pointer.rs"]
@@ -22,6 +30,9 @@ pub(crate) use titlebar::orbit_icon;
 #[path = "palette.rs"]
 mod palette;
 pub(super) use palette::configure;
+pub(crate) fn monkey_home() -> bool {
+    palette::current().monkey_home()
+}
 fn charcoal() -> bool {
     palette::current().graphite
 }
@@ -51,7 +62,15 @@ pub(super) fn accent() -> C {
     if let Some([r, g, b]) = palette::current().accent {
         return C::from_rgb(r, g, b);
     }
-    color(C::from_rgb(137, 206, 255), C::from_rgb(255, 170, 121))
+    let [r, g, b] = default_accent(palette::current().graphite);
+    C::from_rgb(r, g, b)
+}
+pub(super) fn default_accent(graphite: bool) -> [u8; 3] {
+    if graphite {
+        [255, 170, 121]
+    } else {
+        [137, 206, 255]
+    }
 }
 const FIELD: C = C::from_rgb(33, 34, 36);
 const SELECTED: C = C::from_rgb(38, 39, 41);
@@ -73,6 +92,9 @@ fn frost(a: u8) -> C {
         C::from_rgba_unmultiplied(230, 225, 255, a),
     )
 }
+pub(super) fn match_caption(ui: &Ui, r: Rect, text: &str, terms: &[String]) {
+    layouts::filtered_caption(ui, r, text, false, 15., ink(), terms);
+}
 pub(super) fn bin_caption(ui: &Ui, r: Rect, text: &str, name: bool) {
     layouts::caption(
         ui,
@@ -83,7 +105,7 @@ pub(super) fn bin_caption(ui: &Ui, r: Rect, text: &str, name: bool) {
         if name { ink() } else { muted() },
     );
 }
-fn panel() -> Frame {
+pub(crate) fn panel() -> Frame {
     Frame::new()
         .fill(palette::current().surface(color(C::from_rgb(7, 18, 38), FILE_AREA)))
         .corner_radius(14)
@@ -99,8 +121,12 @@ pub fn theme(ctx: &Context) {
 }
 fn install_fonts(ctx: &Context, font: u8) {
     let mut fonts = egui::FontDefinitions::default();
-    let dir =
-        PathBuf::from(std::env::var_os("WINDIR").unwrap_or("C:\\Windows".into())).join("Fonts");
+    let dir = shell::known(&windows::Win32::UI::Shell::FOLDERID_Fonts).or_else(|| {
+        std::env::var_os("WINDIR")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .map(|path| path.join("Fonts"))
+    });
     for (name, file) in [
         (
             "ui",
@@ -108,7 +134,7 @@ fn install_fonts(ctx: &Context, font: u8) {
         ),
         ("icons", "segmdl2.ttf"),
     ] {
-        if let Ok(bytes) = fs::read(dir.join(file)) {
+        if let Some(bytes) = dir.as_ref().and_then(|d| fs::read(d.join(file)).ok()) {
             fonts
                 .font_data
                 .insert(name.into(), egui::FontData::from_owned(bytes).into());
@@ -140,6 +166,7 @@ fn install_style(ctx: &Context, graphite: bool) {
     s.visuals = egui::Visuals::dark();
     s.visuals.override_text_color = Some(ink());
     s.visuals.panel_fill = C::TRANSPARENT;
+    s.visuals.menu_corner_radius = 18.into();
     s.visuals.window_fill = C::from_rgb(17, 33, 54);
     s.visuals.window_stroke = Stroke::new(1_f32, frost(80));
     s.visuals.widgets.noninteractive.bg_fill = C::from_rgb(26, 51, 82);
@@ -188,6 +215,23 @@ fn install_style(ctx: &Context, graphite: bool) {
             &mut s.visuals.widgets.open,
         ] {
             w.corner_radius = 8.into();
+        }
+    }
+    if palette::current().monkey_home() {
+        let navy = C::from_rgb(16, 26, 47);
+        s.visuals.window_fill = horizon::chrome(249);
+        s.visuals.extreme_bg_color = C::from_rgb(8, 17, 34);
+        s.visuals.hyperlink_color = C::from_rgb(150, 212, 255);
+        s.visuals.selection.bg_fill = navy.lerp_to_gamma(accent(), 0.24);
+        for (widget, mix) in [
+            (&mut s.visuals.widgets.inactive, 0.06),
+            (&mut s.visuals.widgets.hovered, 0.17),
+            (&mut s.visuals.widgets.active, 0.25),
+            (&mut s.visuals.widgets.open, 0.20),
+        ] {
+            widget.bg_fill = navy.lerp_to_gamma(accent(), mix);
+            widget.weak_bg_fill = widget.bg_fill;
+            widget.bg_stroke = Stroke::new(1_f32, if mix > 0.1 { accent() } else { frost(36) });
         }
     }
     s.spacing.item_spacing = vec2(6., 6.);
@@ -324,6 +368,9 @@ fn home_fill(hot: bool) -> C {
     }
     let fill = look.surface(base);
     let [r, g, b, a] = fill.to_srgba_unmultiplied();
+    if look.monkey_home() {
+        return C::from_rgba_unmultiplied(r, g, b, a.max(if hot { 223 } else { 216 }));
+    }
     C::from_rgba_unmultiplied(
         r.min(36),
         g.min(40),
@@ -342,7 +389,7 @@ fn home_accent() -> C {
         horizon::navigation_icon(c)
     }
 }
-fn home_card(ui: &Ui, r: Rect, hot: bool) {
+fn home_card(ui: &Ui, r: Rect, hot: bool, stripe: C) {
     let edge = if hot {
         home_accent()
     } else if palette::current().contrast {
@@ -352,11 +399,35 @@ fn home_card(ui: &Ui, r: Rect, hot: bool) {
     };
     ui.painter().rect(
         r,
-        11.,
+        if monkey_home() {
+            egui::CornerRadius {
+                nw: 6,
+                sw: 6,
+                ne: 17,
+                se: 17,
+            }
+        } else {
+            11.into()
+        },
         home_fill(hot),
         Stroke::new(if hot { 1.4_f32 } else { 1. }, edge),
         egui::StrokeKind::Inside,
     );
+    if palette::current().monkey_home() {
+        let p = ui.painter();
+        let start = r.left_top() + vec2(2., 7.);
+        let h = r.height() - 14.;
+        for (y, len, c) in [
+            (0., h * 0.58, stripe),
+            (0.58 * h + 3., h * 0.42 - 3., home_accent()),
+        ] {
+            p.rect_filled(
+                Rect::from_min_size(start + vec2(0., y), vec2(3., len)),
+                1.,
+                c,
+            );
+        }
+    }
 }
 fn glass(ui: &Ui, r: Rect, lit: bool) {
     let painter = ui.painter();
@@ -485,6 +556,7 @@ fn gradient(ctx: &Context, tint: u8) {
     let r = ctx.screen_rect();
     let look = palette::current();
     let base = match tint {
+        0 if look.monkey_home() => C::from_rgb(8, 15, 29),
         1 => C::from_rgb(15, 35, 38),
         2 => C::from_rgb(40, 23, 48),
         3 => FIELD.lerp_to_gamma(accent(), 0.19),
@@ -507,7 +579,13 @@ fn gradient(ctx: &Context, tint: u8) {
         (r.center(), [17, 59, 86]),
     ] {
         let gradient_color = C::from_rgb(c[0], c[1], c[2]);
-        let intensity = if charcoal() || tint != 0 { 0.13 } else { 1. };
+        let intensity = if look.monkey_home() {
+            0.40
+        } else if charcoal() || tint != 0 {
+            0.13
+        } else {
+            1.
+        };
         mesh.colored_vertex(
             p,
             look.veil(base.lerp_to_gamma(gradient_color, look.strength() * intensity)),
@@ -546,8 +624,9 @@ fn sidebar_heading(ui: &mut Ui, icon: &str, title: &str, hint: &str) -> bool {
     let clicked = ui
         .horizontal(|ui| {
             let (r, _) = ui.allocate_exact_size(vec2(22., 30.), Sense::hover());
-            symbol(ui, r.center(), icon, 17., ink());
-            ui.label(RichText::new(title).size(15.).color(ink()));
+            let text = if monkey_home() { home_accent() } else { ink() };
+            symbol(ui, r.center(), icon, 17., text);
+            ui.label(RichText::new(title).size(15.).color(text));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let b = ui
                     .add_sized([30., 30.], egui::Button::new("").frame(false))
@@ -595,7 +674,7 @@ fn tab_selection_and_close_have_separate_targets() {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     bounds = ui
                         .horizontal(|ui| {
-                            action = tab_chip(ui, 3, Path::new(HOME), true);
+                            action = tab_chip(ui, TabChip::Folder(3, Path::new(HOME), false), true);
                         })
                         .response
                         .rect;
@@ -637,88 +716,275 @@ fn tab_selection_and_close_have_separate_targets() {
         Some(Action::Close(3))
     ));
 }
-fn tab_chip(ui: &mut Ui, index: usize, path: &Path, active: bool) -> Option<Action> {
-    let title = label(path);
+#[derive(Clone, Copy)]
+enum TabChip<'a> {
+    Archive(usize, &'a str),
+    Device(&'a str),
+    Folder(usize, &'a Path, bool),
+    Settings,
+    Bin,
+    Shelf,
+}
+fn tab_chip(ui: &mut Ui, tab: TabChip<'_>, active: bool) -> Option<Action> {
+    let (index, title, icon, tint) = match tab {
+        TabChip::Archive(n, s) => (usize::MAX - 4 - n, s.to_owned(), "\u{e7b8}", accent()),
+        TabChip::Device(s) => (usize::MAX - 3, s.to_owned(), "\u{e8ea}", accent()),
+        TabChip::Settings => (usize::MAX, "Settings".to_owned(), "\u{e713}", accent()),
+        TabChip::Shelf => (usize::MAX - 2, "Shelf".to_owned(), "\u{e7b8}", accent()),
+        TabChip::Bin => (
+            usize::MAX - 1,
+            "Recycle Bin".to_owned(),
+            "\u{e74d}",
+            accent(),
+        ),
+        TabChip::Folder(index, path, _) => {
+            let (icon, tint) = if path == Path::new(HOME) {
+                ("\u{e80f}", accent())
+            } else if path.parent().is_none() {
+                ("\u{eda2}", C::LIGHT_BLUE)
+            } else {
+                ("\u{e8b7}", C::from_rgb(248, 203, 89))
+            };
+            (index, label(path), icon, tint)
+        }
+    };
     let font = FontId::proportional(14.);
     let measure = |s: String| ui.painter().layout_no_wrap(s, font.clone(), ink()).size().x;
     let width = (measure(title.clone()) + 78.).clamp(124., 208.);
     let text = fit_label(&title, "", width - 68., measure);
     let (_, r) = ui.allocate_space(vec2(width, 34.));
+    if active
+        && ui.data_mut(|d| {
+            let id = egui::Id::new("active-tab-chip");
+            let changed = d.get_temp::<usize>(id) != Some(index);
+            d.insert_temp(id, index);
+            changed
+        })
+    {
+        ui.scroll_to_rect(r, Some(egui::Align::Center));
+    }
     let close = Rect::from_center_size(r.right_center() - vec2(16., 0.), vec2(26., 26.));
     let body = Rect::from_min_max(r.min, pos2(close.left(), r.bottom()));
     let select = ui
-        .interact(body, ui.id().with(("select-tab", index)), Sense::click())
-        .on_hover_text(address(path))
+        .interact(
+            body,
+            ui.id().with(("select-tab", index)),
+            Sense::click_and_drag(),
+        )
+        .on_hover_text(match tab {
+            TabChip::Folder(_, path, _) => address(path),
+            _ => title.clone(),
+        })
         .on_hover_cursor(egui::CursorIcon::PointingHand);
+    if let TabChip::Archive(n, _) = tab {
+        if ui.rect_contains_pointer(r) {
+            ui.data_mut(|d| d.insert_temp(egui::Id::new("hover-archive"), n));
+        }
+    }
+    let pinned = matches!(tab, TabChip::Folder(_, _, true));
+    let mut op = None;
+    if let TabChip::Folder(i, _, _) = tab {
+        let drag_id = egui::Id::new("tab-reorder");
+        if select.drag_started_by(egui::PointerButton::Primary) {
+            ui.data_mut(|d| d.insert_temp(drag_id, i));
+        }
+        if select.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        }
+        if ui.rect_contains_pointer(r) {
+            ui.data_mut(|d| d.insert_temp(egui::Id::new("hover-tab"), i));
+            if let Some(from) = ui
+                .data(|d| d.get_temp::<usize>(drag_id))
+                .filter(|&j| j != i)
+            {
+                let x = if from < i { r.right() } else { r.left() };
+                ui.painter()
+                    .vline(x, r.y_range(), Stroke::new(2_f32, accent()));
+                if ui.input(|k| k.pointer.primary_released()) {
+                    op = Some(Action::MoveTab(from, i));
+                }
+            }
+        }
+        select.context_menu(|ui| {
+            ui.set_width(310.);
+            floating::header(ui, "tab", &title, "Tab");
+            ui.spacing_mut().item_spacing.y = 2.;
+            for (icon, name, hint, cmd, enabled) in [
+                (
+                    if pinned { "\u{e77a}" } else { "\u{e718}" },
+                    if pinned { "Unpin tab" } else { "Pin tab" },
+                    "",
+                    Action::PinTab(i),
+                    true,
+                ),
+                (
+                    "\u{e8c8}",
+                    "Duplicate tab",
+                    "Ctrl+Alt+T",
+                    Action::Duplicate(i),
+                    true,
+                ),
+                (
+                    "\u{e7a7}",
+                    "Reopen closed tab",
+                    "Ctrl+Shift+T",
+                    Action::Reopen,
+                    true,
+                ),
+                ("\u{e711}", "Close tab", "Ctrl+W", Action::Close(i), !pinned),
+            ] {
+                if matches!(cmd, Action::Close(_)) {
+                    ui.separator();
+                }
+                if floating::row(ui, icon, name, hint, enabled) {
+                    op = Some(cmd);
+                    ui.close_menu();
+                }
+            }
+        });
+    }
     let dismiss = ui
         .interact(close, ui.id().with(("close-tab", index)), Sense::click())
-        .on_hover_text(format!("Close {title}"))
+        .on_hover_text(if pinned {
+            "Unpin tab".into()
+        } else {
+            format!("Close {title}")
+        })
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     select.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &title));
     dismiss.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("Close {title}"))
+        egui::WidgetInfo::labeled(
+            egui::WidgetType::Button,
+            true,
+            if pinned {
+                "Unpin tab".into()
+            } else {
+                format!("Close {title}")
+            },
+        )
     });
     let paint = ui.painter();
-    let hot = select.hovered() || select.has_focus() || dismiss.hovered();
-    if active || hot {
+    let hot = select.hovered() || select.has_focus() || dismiss.hovered() || dismiss.has_focus();
+    let fade = explorer::fade(ui, &select, hot);
+    let contrast = palette::current().contrast;
+    let glyph = explorer::tab_icon(tab, &title);
+    let hue = if contrast {
+        accent()
+    } else {
+        match glyph {
+            Some(explorer::Icon::Home) => C::from_rgb(123, 243, 235),
+            Some(explorer::Icon::Folder) => C::from_rgb(167, 214, 255),
+            Some(explorer::Icon::Downloads) => C::from_rgb(115, 239, 195),
+            Some(explorer::Icon::Documents) => C::from_rgb(167, 185, 255),
+            Some(explorer::Icon::Pictures) => C::from_rgb(213, 165, 255),
+            Some(explorer::Icon::Music) => C::from_rgb(104, 230, 217),
+            Some(explorer::Icon::Videos) => C::from_rgb(255, 154, 203),
+            _ => tint,
+        }
+    };
+    if contrast {
+        if active || hot {
+            glass(ui, r, active);
+        }
+    } else {
+        let base = C::from_rgba_unmultiplied(21, 29, 60, 106)
+            .lerp_to_gamma(C::from_rgba_unmultiplied(69, 91, 130, 176), fade);
         paint.rect_filled(
             r,
-            9.,
+            10.,
             if active {
-                color(frost(40), FIELD.lerp_to_gamma(accent(), 0.15))
+                C::from_rgb(31, 43, 65).lerp_to_gamma(hue, 0.15)
             } else {
-                frost(17)
+                base
             },
         );
         paint.rect_stroke(
             r,
-            9.,
-            Stroke::new(1_f32, frost(if active { 38 } else { 16 })),
+            10.,
+            (
+                1.,
+                if active {
+                    hue.gamma_multiply(0.75)
+                } else {
+                    frost((40. + 75. * fade) as u8)
+                },
+            ),
             egui::StrokeKind::Inside,
         );
-        if active {
-            paint.rect_filled(
-                Rect::from_center_size(r.center_bottom() - vec2(0., 1.5), vec2(32., 2.)),
-                1.,
-                accent(),
-            );
-        }
-    } else {
-        paint.vline(
-            r.right() + 2.,
-            r.top() + 9. ..=r.bottom() - 9.,
-            Stroke::new(1_f32, frost(28)),
-        );
     }
-    let (icon, tint) = if path == Path::new(HOME) {
-        ("\u{e80f}", accent())
-    } else if path.parent().is_none() {
-        ("\u{eda2}", C::LIGHT_BLUE)
-    } else {
-        ("\u{e8b7}", C::from_rgb(248, 203, 89))
-    };
-    symbol(ui, r.left_center() + vec2(18., 0.), icon, 17., tint);
+    if active {
+        let line = Rect::from_center_size(
+            r.center_bottom() - vec2(0., 1.5),
+            vec2(r.width() * 0.46, 2.),
+        );
+        paint.rect_filled(line.expand(2.), 3., hue.gamma_multiply(0.12));
+        paint.rect_filled(line, 1., hue);
+    }
+    let center = r.left_center() + vec2(18., 0.);
+    let custom = matches!(tab,TabChip::Folder(_,path,_) if !contrast && crate::thumbs::folders::paint(ui,path,center,18.));
+    if !custom {
+        if let Some(art) = glyph.filter(|_| !contrast) {
+            art.paint(ui, center, 17., 1.);
+        } else {
+            symbol(ui, center, icon, 17., hue);
+        }
+    }
     paint.text(
         r.left_center() + vec2(33., 0.),
         Align2::LEFT_CENTER,
         text,
         font,
-        if hot || active { ink() } else { muted() },
+        if hot || active {
+            ink()
+        } else {
+            horizon::navigation_icon(muted())
+        },
     );
     let hover = dismiss.hovered() || dismiss.has_focus();
     if hover {
         paint.rect_filled(close.shrink(2.), 6., frost(28));
     }
-    for d in [vec2(3.6, 3.6), vec2(3.6, -3.6)] {
-        paint.line_segment(
-            [close.center() - d, close.center() + d],
-            Stroke::new(1.35_f32, if hover { ink() } else { muted() }),
+    if let Some(op) = op {
+        return Some(op);
+    }
+    if pinned {
+        symbol(ui, close.center(), "\u{e718}", 14., accent());
+        return if dismiss.clicked() {
+            Some(Action::PinTab(index))
+        } else if select.clicked() {
+            Some(Action::Tab(index))
+        } else {
+            None
+        };
+    }
+    if contrast {
+        symbol(ui, close.center(), "\u{e711}", 12., ink());
+    } else {
+        explorer::Icon::Close.paint(
+            ui,
+            close.center(),
+            15.,
+            if hover || active { 1. } else { 0.72 },
         );
     }
     if dismiss.clicked() || select.middle_clicked() {
-        Some(Action::Close(index))
+        Some(match tab {
+            TabChip::Folder(i, ..) => Action::Close(i),
+            TabChip::Settings => Action::CloseSettings,
+            TabChip::Bin => Action::CloseBin,
+            TabChip::Shelf => Action::CloseShelf,
+            TabChip::Archive(n, _) => Action::CloseArchive(n),
+            TabChip::Device(_) => Action::CloseDevice,
+        })
     } else if select.clicked() {
-        Some(Action::Tab(index))
+        Some(match tab {
+            TabChip::Folder(i, ..) => Action::Tab(i),
+            TabChip::Settings => Action::Personalize,
+            TabChip::Bin => Action::OpenBin,
+            TabChip::Shelf => Action::Shelf,
+            TabChip::Archive(n, _) => Action::ArchiveTab(n),
+            TabChip::Device(_) => Action::DeviceTab,
+        })
     } else {
         None
     }
@@ -750,6 +1016,134 @@ fn drive_action(b: Response, path: &Path) -> Option<Action> {
         None
     }
 }
+fn home_favorites(ui: &mut Ui, favs: &favorites::Favorites, q: &str) -> Option<Action> {
+    use favorites::DropItem;
+    let query = q.to_lowercase();
+    let matches = |title: &str| query.is_empty() || title.to_lowercase().contains(&query);
+    let mut out = None;
+    let available = ui.available_width();
+    let groups: Vec<_> = favs
+        .groups
+        .iter()
+        .filter_map(|group| {
+            let show_all = matches(&group.title);
+            let pins: Vec<_> = horizon::favorite_tiles(favs, group.id)
+                .filter(|p| show_all || matches(&p.title))
+                .collect();
+            if pins.is_empty() && (!show_all || horizon::hide_empty_group(ui, favs, group)) {
+                return None;
+            }
+            Some((group, pins))
+        })
+        .collect();
+    if !groups.is_empty() {
+        ui.label(RichText::new("Favorites").size(17.).strong());
+    }
+    // Pack whole groups before wrapping individual cards in oversized groups.
+    let mut pending = groups.into_iter().peekable();
+    while pending.peek().is_some() {
+        let mut row = Vec::new();
+        let mut columns = 0;
+        let mut gaps = 0.;
+        let lanes = (((available + 10.) / 112.).floor() as usize).max(1);
+        while let Some((group, pins)) = pending.peek() {
+            // The implicit Pinned drop zone appears only during a drag. Give
+            // it its own row so existing targets stay under the pointer.
+            if !row.is_empty()
+                && pins.is_empty()
+                && group.id == 2
+                && group.title == "Pinned"
+                && favs.groups.last() == Some(*group)
+            {
+                break;
+            }
+            let count = pins.len().clamp(1, lanes);
+            let spacing = gaps + 10. * (count - 1) as f32 + if row.is_empty() { 0. } else { 24. };
+            if !row.is_empty() && (columns + count) as f32 * 102. + spacing > available {
+                break;
+            }
+            gaps = spacing;
+            columns += count;
+            row.push((pending.next().unwrap(), count));
+        }
+        let tile = ((available - gaps) / columns as f32)
+            .floor()
+            .clamp(1., 160.);
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 24.;
+            for ((group, pins), count) in row {
+                let width = tile * count as f32 + 10. * (count - 1) as f32;
+                let zone = ui
+                    .vertical(|ui| {
+                        ui.set_width(width);
+                        ui.spacing_mut().item_spacing = vec2(10., 5.);
+                        horizon::group_heading(ui, group);
+                        if pins.is_empty() {
+                            ui.weak("Drop a favorite here");
+                            return;
+                        }
+                        ui.horizontal_wrapped(|ui| {
+                            for pin in pins {
+                                let (_, b) = ui.allocate_exact_size(
+                                    vec2(tile, (tile * 127. / 158.).clamp(78., 108.)),
+                                    Sense::click_and_drag(),
+                                );
+                                if b.drag_started() {
+                                    b.dnd_set_drag_payload(DropItem::Pin(pin.path.clone()));
+                                }
+                                b.widget_info(|| {
+                                    egui::WidgetInfo::labeled(
+                                        egui::WidgetType::Button,
+                                        true,
+                                        &pin.title,
+                                    )
+                                });
+                                horizon::favorite_glass::tile(ui, &b, pin, false);
+                                if let Some(a) = favorite_action(
+                                    b.on_hover_cursor(egui::CursorIcon::PointingHand)
+                                        .on_hover_text(pin.path.display().to_string()),
+                                    &pin.path,
+                                ) {
+                                    out = Some(a);
+                                }
+                            }
+                        });
+                    })
+                    .response;
+                if let Some(item) = horizon::drop_target(ui, &zone) {
+                    out = Some(Action::Regroup(item, group.id));
+                }
+            }
+        });
+    }
+    let mut lower = favs
+        .pins
+        .iter()
+        .filter(|p| p.lower && matches(&p.title))
+        .peekable();
+    if lower.peek().is_some() {
+        ui.separator();
+        for pin in lower {
+            let b = cmd(
+                ui,
+                PIN_ICONS[pin.icon],
+                &pin.title,
+                ui.available_width().min(320.),
+                false,
+            )
+            .on_hover_text(pin.path.display().to_string());
+            let handle = ui.interact(b.rect, b.id.with("drag-pin"), Sense::drag());
+            if handle.drag_started() {
+                handle.dnd_set_drag_payload(DropItem::Pin(pin.path.clone()));
+            }
+            if let Some(a) = favorite_action(b, &pin.path) {
+                out = Some(a);
+            }
+        }
+    }
+    out
+}
+#[allow(clippy::too_many_arguments)]
 fn dashboard(
     ui: &mut Ui,
     q: &str,
@@ -758,6 +1152,8 @@ fn dashboard(
     drives: &[shell::Drive],
     network: &network::Network,
     probes: &probes::Probes,
+    devices: &[devices::Item],
+    custom: &crate::personalization::customize::Custom,
 ) -> Option<Action> {
     let mut out = None;
     let matches = |s: &str| s.to_lowercase().contains(&q.to_lowercase());
@@ -765,100 +1161,20 @@ fn dashboard(
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing = vec2(10., 10.);
-            let n = favs
-                .pins
-                .iter()
-                .filter(|p| !p.lower && matches(&p.title))
-                .count();
-            let lanes = (((ui.available_width() + 10.) / 112.).floor() as usize)
-                .max(1)
-                .min(n.max(1));
-            let tile = ((ui.available_width() + 10.) / lanes as f32 - 10.)
-                .floor()
-                .min(160.);
-            if n > 0 {
-                ui.label(RichText::new("Favorites").size(17.).strong());
-            }
-            ui.horizontal_wrapped(|ui| {
-                for pin in favs.pins.iter().filter(|p| !p.lower) {
-                    let (j, title, p) = (pin.icon, &pin.title, &pin.path);
-                    if !matches(title) {
-                        continue;
-                    }
-                    let (r, b) = ui.allocate_exact_size(vec2(tile, 78.), Sense::click());
-                    home_card(ui, r, b.hovered() || b.has_focus());
-                    horizon::favorite_icon(ui, pos2(r.center().x, r.top() + 25.), 28., j);
-                    ui.painter()
-                        .with_clip_rect(r.shrink(4.).intersect(ui.clip_rect()))
-                        .text(
-                            pos2(r.center().x, r.bottom() - 23.),
-                            Align2::CENTER_CENTER,
-                            title,
-                            FontId::proportional(14.),
-                            ink(),
-                        );
-                    if let Some(a) = favorite_action(
-                        b.on_hover_cursor(egui::CursorIcon::PointingHand)
-                            .on_hover_text(p.display().to_string()),
-                        p,
-                    ) {
-                        out = Some(a);
+            if egui::DragAndDrop::has_payload_of_type::<favorites::DropItem>(ui.ctx()) {
+                let clip = ui.clip_rect();
+                if let Some(pos) = ui
+                    .ctx()
+                    .pointer_interact_pos()
+                    .filter(|p| clip.contains(*p))
+                {
+                    let dy = (24. - (pos.y - clip.top())).max(0.)
+                        - (24. - (clip.bottom() - pos.y)).max(0.);
+                    if dy != 0. {
+                        ui.scroll_with_delta(vec2(0., dy * 0.5));
+                        ui.ctx().request_repaint();
                     }
                 }
-            });
-            if favs.pins.iter().any(|p| p.lower && matches(&p.title)) {
-                ui.separator();
-                for pin in favs.pins.iter().filter(|p| p.lower && matches(&p.title)) {
-                    let b = cmd(
-                        ui,
-                        PIN_ICONS[pin.icon],
-                        &pin.title,
-                        ui.available_width().min(320.),
-                        false,
-                    )
-                    .on_hover_text(pin.path.display().to_string());
-                    if let Some(a) = favorite_action(b, &pin.path) {
-                        out = Some(a);
-                    }
-                }
-            }
-            if clouds
-                .iter()
-                .any(|r| matches(&r.name) || matches(&r.path.display().to_string()))
-            {
-                ui.add_space(12.);
-                ui.label(RichText::new("Cloud").size(17.).strong());
-                ui.horizontal_wrapped(|ui| {
-                    for root in clouds
-                        .iter()
-                        .filter(|r| matches(&r.name) || matches(&r.path.display().to_string()))
-                    {
-                        let (r, b) = ui.allocate_exact_size(vec2(202., 50.), Sense::click());
-                        home_card(ui, r, b.hovered() || b.has_focus());
-                        symbol(
-                            ui,
-                            r.left_center() + vec2(23., 0.),
-                            "\u{e753}",
-                            22.,
-                            horizon::navigation_icon(C::from_rgb(69, 188, 249)),
-                        );
-                        layouts::caption(
-                            ui,
-                            Rect::from_min_max(pos2(r.left() + 45., r.top()), r.max - vec2(5., 0.)),
-                            &root.name,
-                            false,
-                            14.,
-                            ink(),
-                        );
-                        if let Some(op) = drive_action(
-                            b.on_hover_text(root.path.display().to_string())
-                                .on_hover_cursor(egui::CursorIcon::PointingHand),
-                            &root.path,
-                        ) {
-                            out = Some(op)
-                        }
-                    }
-                });
             }
             let mut cards: Vec<_> = drives
                 .iter()
@@ -876,44 +1192,114 @@ fn dashboard(
                     .locations()
                     .map(|(title, p)| (title.to_owned(), p, true, None)),
             );
-            for net in [false, true] {
+            // Windows can expose a mounted disk twice, as a drive and a WPD object.
+            let devices: Vec<_> = devices
+                .iter()
+                .filter(|d| {
+                    !d.disk()
+                        || !drives
+                            .iter()
+                            .any(|(_, _, _, label)| label.eq_ignore_ascii_case(&d.name))
+                })
+                .cloned()
+                .collect();
+            for part in crate::personalization::customize::visible(&custom.home) {
+                if part == 1 {
+                    if let Some(op) = home_favorites(ui, favs, q) {
+                        out = Some(op);
+                    }
+                    continue;
+                }
+                if part == 2 {
+                    if clouds
+                        .iter()
+                        .any(|r| matches(&r.name) || matches(&r.path.display().to_string()))
+                    {
+                        ui.add_space(12.);
+                        ui.label(RichText::new("Cloud").size(17.).strong());
+                        ui.horizontal_wrapped(|ui| {
+                            for root in clouds.iter().filter(|r| {
+                                matches(&r.name) || matches(&r.path.display().to_string())
+                            }) {
+                                let (r, b) =
+                                    ui.allocate_exact_size(vec2(202., 50.), Sense::click());
+                                let proton = root.name.to_lowercase().contains("proton");
+                                let lift = explorer::storage(ui, &b, Some(proton));
+                                let center = r.left_center() + vec2(23., lift);
+                                if palette::current().contrast {
+                                    symbol(ui, center, "\u{e753}", 22., accent());
+                                } else {
+                                    let icon = if proton {
+                                        explorer::Icon::Proton
+                                    } else {
+                                        explorer::Icon::One
+                                    };
+                                    icon.paint(ui, center, 22., 1.);
+                                }
+                                layouts::caption(
+                                    ui,
+                                    Rect::from_min_max(
+                                        pos2(r.left() + 45., r.top()),
+                                        r.max - vec2(5., 0.),
+                                    ),
+                                    &root.name,
+                                    false,
+                                    14.,
+                                    ink(),
+                                );
+                                if let Some(op) = drive_action(
+                                    b.on_hover_text(root.path.display().to_string())
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand),
+                                    &root.path,
+                                ) {
+                                    out = Some(op)
+                                }
+                            }
+                        });
+                    }
+                    continue;
+                }
+                let net = part == 4;
+
                 let mut v = cards
                     .iter()
                     .filter(|(title, p, n, _)| {
                         *n == net && (matches(title) || matches(&p.display().to_string()))
                     })
                     .peekable();
-                if !net && v.peek().is_none() {
+                if !net && v.peek().is_none() && !devices.iter().any(|d| matches(&d.name)) {
                     continue;
                 }
                 ui.add_space(12.);
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(if net { "Network locations" } else { "Drives" })
-                            .size(17.)
-                            .strong(),
-                    );
-                    if !net && ui.small_button("Mount disk…").clicked() {
-                        out = Some(Action::Mount(None));
-                    }
-                    if net
-                        && ui
-                            .add_sized(
-                                [25., 24.],
-                                egui::Button::new(RichText::new("+").size(19.)).frame(false),
-                            )
-                            .on_hover_text("Add or edit SMB locations · Ctrl+Shift+M")
-                            .clicked()
-                    {
+                if net {
+                    if horizon::network_heading(ui) {
                         out = Some(Action::AddNetwork);
                     }
-                });
+                } else {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new("Drives").size(17.).strong());
+                        if ui.small_button("Mount disk…").clicked() {
+                            out = Some(Action::Mount(None));
+                        }
+                        if ui.small_button("Phones and cameras…").clicked() {
+                            out = Some(Action::Devices);
+                        }
+                    });
+                }
                 if net && v.peek().is_none() {
                     ui.weak("Save a trusted Windows share to see it here.");
                 }
                 let lanes = (((ui.available_width() + 10.) / 282.).floor() as usize)
                     .max(1)
-                    .min(v.clone().count().max(1));
+                    .min(
+                        (v.clone().count()
+                            + if net {
+                                0
+                            } else {
+                                devices.iter().filter(|d| matches(&d.name)).count()
+                            })
+                        .max(1),
+                    );
                 let w = ((ui.available_width() + 10.) / lanes as f32 - 10.)
                     .floor()
                     .min(415.);
@@ -925,14 +1311,19 @@ fn dashboard(
                             vec2(w, if net { 106. } else { 86. }),
                             Sense::click(),
                         );
-                        home_card(ui, r, b.hovered() || b.has_focus());
-                        symbol(
-                            ui,
-                            pos2(r.left() + 27., r.center().y),
-                            if net { "\u{e968}" } else { "\u{eda2}" },
-                            25.,
-                            home_accent(),
-                        );
+                        let lift = explorer::storage(ui, &b, None);
+                        let center = pos2(r.left() + 27., r.center().y + lift);
+                        if net || palette::current().contrast {
+                            symbol(
+                                ui,
+                                center,
+                                if net { "\u{e968}" } else { "\u{eda2}" },
+                                25.,
+                                home_accent(),
+                            );
+                        } else {
+                            explorer::Icon::Drive.paint(ui, center, 25., 1.);
+                        }
                         let x = r.left() + 51.;
                         let y = r.top();
                         let paint = ui
@@ -964,19 +1355,11 @@ fn dashboard(
                         }
                         let line_y = y + if net { 63. } else { 41. };
                         let detail = if let Some((free, total)) = capacity {
-                            let used = (1. - free as f32 / total.max(1) as f32).clamp(0., 1.);
-                            let bar =
-                                Rect::from_min_size(pos2(x, line_y), vec2((w - 70.).max(1.), 5.));
-                            paint.rect_filled(bar, 3., frost(36));
-                            paint.rect_filled(
-                                Rect::from_min_size(bar.min, vec2(bar.width() * used, 5.)),
-                                3.,
-                                if used > 0.9 {
-                                    C::LIGHT_RED
-                                } else {
-                                    home_accent()
-                                },
+                            let bar = Rect::from_min_size(
+                                pos2(x, line_y - 5.),
+                                vec2((w - 70.).max(1.), 15.),
                             );
+                            explorer::capacity(ui, bar, free, total);
                             format!("{} free of {}", bytes(free), bytes(total))
                         } else if net {
                             path.display().to_string()
@@ -998,29 +1381,70 @@ fn dashboard(
                             out = Some(action);
                         }
                     }
+                    if !net {
+                        for d in devices.iter().filter(|d| matches(&d.name)) {
+                            if device_card(ui, d, w) {
+                                out = Some(Action::Device(d.clone()))
+                            }
+                        }
+                    }
                 });
             }
         });
     out
 }
-fn path_bar(ui: &mut Ui, t: &mut Tab, width: f32, focus: bool) -> Option<Action> {
+fn path_bar(
+    ui: &mut Ui,
+    t: &mut Tab,
+    width: f32,
+    focus: bool,
+    recent: &locations::Locations,
+    drives: &[shell::Drive],
+) -> Option<Action> {
     let id = ui.make_persistent_id("path-editor");
     let edit = ui.make_persistent_id("edit-address");
     let clicked = ui
         .data_mut(|d| d.remove_temp::<bool>(edit))
         .unwrap_or(false);
     if t.home() || focus || clicked || ui.memory(|m| m.has_focus(id)) {
+        let glass = palette::current().backdrop;
+        let background = glass.then(|| ui.painter().add(egui::Shape::Noop));
         let r = ui.add_sized(
             [width, 30.],
             egui::TextEdit::singleline(&mut t.address)
+                .frame(!glass)
                 .id(id)
                 .margin(vec2(8., 6.)),
         );
-        if focus || clicked {
+        if focus || clicked || r.gained_focus() {
             r.request_focus();
+            use egui::text::{CCursor, CCursorRange};
+            let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+            state.cursor.set_char_range(Some(CCursorRange::two(
+                CCursor::new(0),
+                CCursor::new(t.address.chars().count()),
+            )));
+            egui::TextEdit::store_state(ui.ctx(), id, state);
+            ui.ctx().request_repaint();
         }
+        if let Some(slot) = background {
+            ui.painter().set(
+                slot,
+                explorer::bar_surface(
+                    ui,
+                    r.rect.expand2(vec2(8., 6.)),
+                    8.,
+                    Some(explorer::BAR_EDGE),
+                ),
+            );
+        }
+        explorer::edit_ring(ui, &r, vec2(8., 6.));
         if r.lost_focus() {
             if ui.input(|i| i.key_pressed(Key::Enter)) {
+                if let Some(kind) = crate::properties::TerminalKind::shortcut(&t.address) {
+                    t.address = address(&t.at);
+                    return Some(Action::LaunchTerminal(kind, t.at.clone()));
+                }
                 return Some(Action::Open(if t.address == "Home" {
                     HOME.into()
                 } else {
@@ -1032,12 +1456,24 @@ fn path_bar(ui: &mut Ui, t: &mut Tab, width: f32, focus: bool) -> Option<Action>
         return None;
     }
     let (rect, _) = ui.allocate_exact_size(vec2(width, 32.), Sense::hover());
-    ui.painter()
-        .rect_filled(rect, 7., color(C::from_rgb(25, 49, 80), FIELD));
-    let mut available = (width - 32.).max(1.);
+    if palette::current().backdrop {
+        ui.painter().add(explorer::bar_surface(
+            ui,
+            rect,
+            8.,
+            Some(explorer::BAR_EDGE),
+        ));
+    } else {
+        ui.painter()
+            .rect_filled(rect, 7., color(C::from_rgb(25, 49, 80), FIELD));
+    }
+    let mut available = (width - 36.).max(0.);
     let mut pieces = Vec::new();
     let font = FontId::proportional(14.);
     for part in t.at.ancestors() {
+        if available <= 0. {
+            break;
+        }
         let text = label(part);
         let full = ui
             .painter()
@@ -1073,6 +1509,9 @@ fn path_bar(ui: &mut Ui, t: &mut Tab, width: f32, focus: bool) -> Option<Action>
                 font.clone(),
                 if part == t.at { ink() } else { muted() },
             );
+        if b.middle_clicked() || (b.clicked() && ui.input(|i| i.modifiers.ctrl)) {
+            return Some(Action::DriveTab(part.to_owned()));
+        }
         if b.clicked() {
             if part != t.at {
                 return Some(Action::Open(part.into()));
@@ -1082,18 +1521,15 @@ fn path_bar(ui: &mut Ui, t: &mut Tab, width: f32, focus: bool) -> Option<Action>
         }
         x += w;
         if part != t.at {
-            symbol(ui, pos2(x + 7., rect.center().y), "\u{e76c}", 10., muted());
+            let arrow = Rect::from_min_size(pos2(x, rect.top()), vec2(15., 32.));
+            if let Some(action) = locations::branches(ui, arrow, part, &t.at) {
+                return Some(action);
+            }
             x += 15.;
         }
     }
-    let tail = Rect::from_min_max(pos2(x, rect.top()), rect.max);
-    symbol(
-        ui,
-        rect.right_center() - vec2(13., 0.),
-        "\u{e70d}",
-        11.,
-        muted(),
-    );
+    let arrow = Rect::from_min_max(rect.right_top() - vec2(30., 0.), rect.max);
+    let tail = Rect::from_min_max(pos2(x.min(arrow.left()), rect.top()), arrow.left_bottom());
     if ui
         .interact(tail, id.with("tail"), Sense::click())
         .on_hover_text("Edit address  Ctrl+L")
@@ -1102,7 +1538,7 @@ fn path_bar(ui: &mut Ui, t: &mut Tab, width: f32, focus: bool) -> Option<Action>
         ui.data_mut(|d| d.insert_temp(edit, true));
         ui.ctx().request_repaint();
     }
-    None
+    locations::dropdown(ui, arrow, &t.at, recent, drives)
 }
 
 fn cloud_badge(ui: &Ui, center: egui::Pos2, state: crate::cloud::State) {
@@ -1146,7 +1582,9 @@ fn listing(
     let enabled = mode != details::Mode::Off;
     let mut action = None;
     let w = details::row_width(ui.available_width() - 12.);
-    let columns = details::columns(w);
+    let has_media = t.sizes.media.available(&t.rows);
+    let columns = details::media::columns(w, has_media, t.sort);
+    let media_visible = columns[4..].iter().any(|c| c.2 > 0.);
     let today = chrono::Local::now().date_naive();
     if t.sizes.poll() && t.sort == 1 {
         t.order()
@@ -1159,6 +1597,14 @@ fn listing(
                 continue;
             }
             let (r, b) = ui.allocate_exact_size(vec2(width, 27.), Sense::click());
+            b.widget_info(|| {
+                egui::WidgetInfo::selected(
+                    egui::WidgetType::Button,
+                    ui.is_enabled(),
+                    t.sort == col,
+                    format!("Sort by {title}"),
+                )
+            });
             if b.hovered() {
                 ui.painter().rect_filled(r, 4., frost(16));
             }
@@ -1210,7 +1656,13 @@ fn listing(
                     );
                 }
             }
+            if col >= 4 && t.sizes.media.pending() && col == t.sort {
+                ui.painter()
+                    .hline(r.x_range(), r.bottom() - 1., Stroke::new(1_f32, accent()));
+                b.clone().on_hover_text("Reading local media properties…");
+            }
             if b.clicked() {
+                ui.ctx().request_repaint();
                 t.reverse = t.sort == col && !t.reverse;
                 t.sort = col;
                 t.order()
@@ -1228,22 +1680,33 @@ fn listing(
         } else {
             "No matches."
         });
+        // A zero-height scroll area clamps a restored offset to zero before
+        // the first asynchronous listing arrives.
+        return None;
     }
     let height = ui
         .ctx()
         .data(|d| d.get_temp::<f32>(egui::Id::new("orbit-height")))
         .unwrap_or(30.);
-    let mut list = egui::ScrollArea::vertical();
+    let terms = [t.query.to_lowercase()];
+    t.lanes = 1;
+    let mut list = egui::ScrollArea::vertical().vertical_scroll_offset(t.position.scroll);
     if let Some(pos) = t.reveal_match() {
         let y = pos as f32 * (height + ui.spacing().item_spacing.y);
         list = list.vertical_scroll_offset((y + height / 2. - ui.available_height() / 2.).max(0.));
     }
     let viewport = ui.available_rect_before_wrap();
-    list.drag_to_scroll(false)
-        .id_salt((id, t.revision))
+    let output = list
+        .drag_to_scroll(false)
+        .id_salt((id, &t.at, &t.query))
         .auto_shrink([false, false])
         .show_rows(ui, height, t.visible.len(), |ui, range| {
             let marquee = pointer::BoxSelect::begin(ui, t, id, viewport);
+            if media_visible {
+                t.sizes
+                    .media
+                    .visible(ui.ctx(), &t.rows, &t.visible[range.clone()]);
+            }
             if enabled && columns[3].2 > 0. {
                 t.sizes
                     .request(ui.ctx(), &t.rows, &t.visible[range.clone()], mode);
@@ -1302,7 +1765,23 @@ fn listing(
                     );
                 }
                 let center = r.left_center() + vec2(15., 0.);
-                if row.kind != "LNK" || !layouts::shortcut_icon(ui, row, center, 19.) {
+                if let Some(texture) = crate::devices::virtual_path(&row.path)
+                    .then(|| crate::devices::thumbnail(ui.ctx(), row))
+                    .flatten()
+                {
+                    ui.painter().image(
+                        texture.id(),
+                        Rect::from_center_size(
+                            center,
+                            texture.size_vec2() * (19. / texture.size_vec2().max_elem()),
+                        ),
+                        Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)),
+                        C::WHITE,
+                    );
+                } else if crate::devices::virtual_path(&row.path)
+                    || (!row.dir && row.kind != "LNK")
+                    || !layouts::shortcut_icon(ui, row, center, 19.)
+                {
                     symbol(ui, center, g, 18., c);
                 }
                 let mut x = r.left();
@@ -1330,6 +1809,7 @@ fn listing(
                         }
                         1 => details::size(row.len),
                         2 => details::date(&row.date, today),
+                        4..=6 => t.sizes.media.display(idx, col, row),
                         _ => details::type_label(&row.kind, row.dir),
                     };
                     let start = x + if col == 0 { 33. } else { 7. };
@@ -1340,13 +1820,14 @@ fn listing(
                         end -= 25.;
                     }
                     if col == 0 || col == 3 {
-                        layouts::caption(
+                        layouts::filtered_caption(
                             ui,
                             Rect::from_min_max(pos2(start, r.top()), pos2(end, r.bottom())),
                             &value,
                             false,
                             if col == 0 { 14.5 } else { 13. },
                             if col == 0 { ink() } else { muted() },
+                            if col == 0 { &terms } else { &[] },
                         );
                     } else if end > start {
                         ui.painter()
@@ -1391,6 +1872,13 @@ fn listing(
                 m.paint(ui, t.selected.len());
             }
         });
+    t.position.scroll = pointer::offset(
+        ui,
+        output.inner_rect,
+        output.state.offset.y,
+        false,
+        drag.is_some(),
+    );
     action
 }
 fn transfer_name(mode: &Mode) -> &'static str {
@@ -1406,10 +1894,10 @@ fn job_progress(ui: &mut Ui, job: &Job) {
     let total = c.total.load(Relaxed);
     let amount = c.bytes.load(Relaxed);
     let size = c.total_bytes.load(Relaxed);
-    let ratio = if size > 0 {
-        amount as f32 / size as f32
+    let (current, goal) = if size > 0 {
+        (amount, size)
     } else {
-        done as f32 / total.max(1) as f32
+        (done, total)
     };
     let state = if c.cancelled.load(Relaxed) {
         "Cancelling"
@@ -1417,23 +1905,35 @@ fn job_progress(ui: &mut Ui, job: &Job) {
         "Paused"
     } else if job.started.is_none() {
         "Queued"
+    } else if c.verifying.load(Relaxed) {
+        "Verifying"
     } else if total == 0 {
         "Preparing"
     } else {
         "Running"
     };
     let mut caption = format!("{}  #{}   ·   {state}", transfer_name(&job.mode), job.id);
+    let scanned = c.scanned.load(Relaxed);
+    if total == 0 && scanned > 0 {
+        caption.push_str(&format!("   ·   {scanned} checked"));
+    }
     if total > 0 && ui.available_width() > 385. {
         caption.push_str(&format!("   ·   {done}/{total} items"));
     }
     if size > 0 {
         caption.push_str(&format!("   ·   {} / {}", bytes(amount), bytes(size)));
     }
-    ui.add(
-        egui::ProgressBar::new(ratio.clamp(0., 1.))
-            .fill(color(C::from_rgb(35, 101, 154), C::from_rgb(118, 62, 27)))
-            .desired_height(22.)
-            .text(RichText::new(caption).size(13.).color(ink())),
+    if let Some(p) = crate::progress::percent(current, goal) {
+        caption.push_str(&format!("   ·   {p}%"));
+    }
+    ui.add(egui::Label::new(RichText::new(&caption).size(13.).color(ink())).truncate())
+        .on_hover_text(&caption);
+    crate::progress::bar(
+        ui,
+        &caption,
+        current,
+        goal,
+        job.started.is_some() && !c.paused.load(Relaxed),
     );
 }
 
@@ -1566,7 +2066,9 @@ fn operations_window(
                                         }
                                     });
                                 }
-                                if !report.errors.is_empty() {
+                                if let [error]=report.errors.as_slice(){
+                                    ui.add(egui::Label::new(error.as_str()).wrap());
+                                }else if !report.errors.is_empty() {
                                     ui.collapsing(
                                         format!("Show {} errors", report.errors.len()),
                                         |ui| {
@@ -1641,6 +2143,25 @@ fn operations_window(
 impl App {
     fn keys(&mut self, ctx: &Context) -> Option<Action> {
         use Action::*;
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::F6)) {
+            ctx.memory_mut(|m| {
+                if let Some(id) = m.focused() {
+                    m.surrender_focus(id)
+                }
+            });
+            self.active = (self.active + 1) % self.panes.len();
+            let t = &mut self.tabs[self.panes[self.active]];
+            if t.home() {
+                self.focus = Some(Key::F);
+            } else if !t.visible.is_empty() {
+                if t.selected.is_empty() {
+                    t.select(0, false, false);
+                }
+                t.jump.reveal = true;
+            }
+            ctx.request_repaint();
+            return None;
+        }
         let idx = self.panes[self.active];
         let t = &mut self.tabs[idx];
         let m = ctx.input(|i| i.modifiers);
@@ -1656,10 +2177,17 @@ impl App {
                 });
             }
             if m.ctrl {
-                return Some(OpenTab);
+                return Some(if m.shift { BackgroundTab } else { OpenTab });
             }
         }
         if m.ctrl {
+            if ctx.input(|i| i.key_pressed(Key::Tab)) {
+                let n = self.tabs.len();
+                return Some(Tab((idx + if m.shift { n - 1 } else { 1 }) % n));
+            }
+            if m.alt && ctx.input(|i| i.key_pressed(Key::T)) {
+                return Some(Duplicate(idx));
+            }
             if !m.shift && !m.alt {
                 if ctx.input(|i| i.key_pressed(Key::Comma)) {
                     return Some(Personalize);
@@ -1676,6 +2204,7 @@ impl App {
             }
             if m.shift {
                 for (key, action) in [
+                    (Key::T, Reopen),
                     (Key::F, Search),
                     (Key::B, Favorites),
                     (Key::W, Workspaces),
@@ -1706,6 +2235,61 @@ impl App {
             }
         }
         if ctx.wants_keyboard_input() {
+            return None;
+        }
+        if m == egui::Modifiers::SHIFT
+            && !t.home()
+            && !t.unavailable
+            && t.pending.is_none()
+            && ctx.input(|i| i.key_pressed(Key::F10))
+        {
+            let pos = ctx.screen_rect().center();
+            return Some(if t.selected.is_empty() {
+                Background(pos)
+            } else {
+                Context(pos)
+            });
+        }
+        // Consume only the triggering press so it cannot close the new
+        // confirmation dialog in the same frame.
+        if !t.selected.is_empty()
+            && !t.jump.missing()
+            && !t.home()
+            && t.pending.is_none()
+            && !t.unavailable
+            && self.drag.is_none()
+            && ctx.input_mut(|i| {
+                if !i.focused || i.pointer.any_down() {
+                    return false;
+                }
+                let Some(index) = i.events.iter().position(|event| {
+                    matches!(event,
+                    Event::Key{key:Key::Escape,pressed:true,repeat:false,modifiers,..}
+                    if *modifiers==egui::Modifiers::SHIFT)
+                }) else {
+                    return false;
+                };
+                i.events.remove(index);
+                true
+            })
+        {
+            return Some(PermanentDelete);
+        }
+        if t.layout == 3 && self.drag.is_none() && t.pending.is_none() && !t.home() && m.is_none() {
+            if ctx.input(|i| i.key_pressed(Key::ArrowLeft)) && t.at.parent().is_some() {
+                return Some(Up);
+            }
+            if ctx.input(|i| i.key_pressed(Key::ArrowRight)) {
+                return t
+                    .cursor
+                    .or(t.anchor)
+                    .and_then(|pos| t.visible.get(pos))
+                    .map(|&idx| &t.rows[idx])
+                    .filter(|r| r.dir)
+                    .map(|r| Open(r.path.clone()));
+            }
+        }
+        if self.drag.is_none() && move_cursor(t, ctx) {
             return None;
         }
         if t.typeahead(ctx) {
@@ -1739,6 +2323,8 @@ impl App {
                 return Some(Rename);
             }
             if let Some(mods) = i.events.iter().find_map(|event| match event {
+                // egui-winit consumes Shift+Delete on Windows before emitting a Key.
+                Event::Cut if m == egui::Modifiers::SHIFT => Some(m),
                 Event::Key {
                     key: Key::Delete,
                     pressed: true,
@@ -1777,17 +2363,112 @@ impl App {
             None
         })
     }
+    fn tab_strip(&self, ctx: &Context) -> Option<Action> {
+        let mut action = None;
+        let current = self.panes[self.active];
+        let settings = self.appearance.is_some();
+        ctx.data_mut(|d| d.remove::<usize>(egui::Id::new("hover-tab")));
+        ctx.data_mut(|d| d.remove::<usize>(egui::Id::new("hover-archive")));
+        egui::TopBottomPanel::top("tabs")
+            .frame(
+                Frame::new()
+                    .inner_margin(6)
+                    .fill(horizon::chrome(palette::current().layer(111))),
+            )
+            .show(ctx, |ui| {
+                egui::ScrollArea::horizontal()
+                    .max_height(42.)
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 5.;
+                            for (j, t) in self.tabs.iter().enumerate() {
+                                if let Some(op) = tab_chip(
+                                    ui,
+                                    TabChip::Folder(j, &t.at, t.position.pinned),
+                                    !settings
+                                        && !self.bin.active()
+                                        && !self.shelf.active()
+                                        && !self.devices.active()
+                                        && !self.archive.active()
+                                        && j == current,
+                                ) {
+                                    action = Some(op)
+                                }
+                            }
+                            for (n, p) in self
+                                .archive_tabs
+                                .iter()
+                                .chain(self.archive.active().then_some(&self.archive))
+                                .enumerate()
+                            {
+                                if let Some(op) = tab_chip(
+                                    ui,
+                                    TabChip::Archive(n, &p.title()),
+                                    n == self.archive_tabs.len(),
+                                ) {
+                                    action = Some(op);
+                                }
+                            }
+                            if let Some(title) = self.devices.title() {
+                                if let Some(op) =
+                                    tab_chip(ui, TabChip::Device(title), self.devices.active())
+                                {
+                                    action = Some(op)
+                                }
+                            }
+                            if self.bin.has_tab() {
+                                if let Some(op) = tab_chip(ui, TabChip::Bin, self.bin.active()) {
+                                    action = Some(op);
+                                }
+                            }
+                            if self.shelf.tab != TabState::Closed {
+                                if let Some(op) = tab_chip(ui, TabChip::Shelf, self.shelf.active())
+                                {
+                                    action = Some(op);
+                                }
+                            }
+                            if settings || self.parked_settings.is_some() {
+                                if let Some(op) = tab_chip(ui, TabChip::Settings, settings) {
+                                    action = Some(op);
+                                }
+                            }
+                            if explorer::tool(ui, "+", "New tab · Ctrl+T", 32., false).clicked() {
+                                action = Some(Action::New)
+                            }
+                        })
+                    });
+            });
+        if ctx.input(|i| !i.pointer.primary_down() || i.key_pressed(Key::Escape)) {
+            ctx.data_mut(|d| d.remove::<usize>(egui::Id::new("tab-reorder")));
+        }
+        action
+    }
+
     pub(crate) fn draw_inner(&mut self, ctx: &Context) {
         use Action::*;
         pointer::take(ctx);
-        ctx.data_mut(|d| d.insert_temp(egui::Id::new("desktop-blur"), self.frost.active));
+        self.devices.poll(ctx);
+        if !self.demo
+            && (!self.pc_collapsed && !self.personal.sidebar_hidden
+                || self.devices.open
+                || self.panes.iter().any(|&i| self.tabs[i].home()) && !self.devices.active())
+        {
+            self.directory.update(ctx);
+        }
+        ctx.data_mut(|d| {
+            d.insert_temp(egui::Id::new("desktop-blur"), self.frost.active);
+            d.insert_temp(
+                egui::Id::new("app-blur"),
+                self.personal.frosted && (self.demo || self.frost.allowed),
+            );
+        });
         configure(
             ctx,
             self.graphite,
             self.personal.contrast || self.system_contrast,
             self.personal.glass,
             self.personal.opacity,
-            self.personal.accent,
+            self.personal.effective_accent(),
             self.personal.dark,
         );
         self.wallpaper.update(ctx);
@@ -1820,17 +2501,25 @@ impl App {
             ctx,
             prefs.tint,
             prefs.scene,
-            !self.bin.open && self.panes.iter().any(|&i| self.tabs[i].home()),
+            !self.devices.active()
+                && !self.archive.active()
+                && !self.shelf.active()
+                && !self.bin.active()
+                && self.panes.iter().any(|&i| self.tabs[i].home()),
         );
-        let modal = self.disks.open
+        let modal = self.print_panel.is_some()
+            || self.hash_panel.is_some()
+            || self.chooser.is_some()
+            || self.approval.is_some()
+            || self.disks.open
             || self.appearance.is_some()
-            || self.archive.open
+            || self.devices.open
+            || self.archive.modal()
             || self.finder.open
             || self.drive_menu.open
             || self.network.open
             || self.batch.open
             || self.compare.open
-            || self.shelf.open
             || self.dialog.is_some()
             || self.context.is_some()
             || self.details.is_some()
@@ -1846,18 +2535,56 @@ impl App {
                 self.tabs[id].jump = Default::default();
             }
         }
-        let mut action = if !modal && !self.bin.open {
+        let special = self.archive.active()
+            || self.devices.active()
+            || self.bin.active()
+            || self.shelf.active();
+        let mut action = if !modal && !special && !ctx.memory(|m| m.any_popup_open()) {
             self.keys(ctx)
         } else {
             None
         };
         let current = self.panes[self.active];
         let active = &self.tabs[current];
-        if let Some(op) = titlebar::header(self, ctx, active, modal) {
+        if let Some(op) = titlebar::header(self, ctx, active, modal && self.appearance.is_none()) {
             action = Some(op);
         }
         titlebar::controls(ctx);
-        if !self.bin.open {
+        if self.appearance.is_some() {
+            let op = self.tab_strip(ctx).or(action).or_else(|| {
+                ctx.input(|i| {
+                    if i.modifiers.ctrl && !i.modifiers.shift && i.key_pressed(Key::W) {
+                        Some(CloseSettings)
+                    } else if i.modifiers.ctrl && i.key_pressed(Key::T) {
+                        Some(if i.modifiers.shift { Reopen } else { New })
+                    } else {
+                        None
+                    }
+                })
+            });
+            if !self.settings_picker_open() {
+                if let Some(op) = op {
+                    match op {
+                        Tab(_) | New | Duplicate(_) | Reopen => {
+                            self.park_settings();
+                            self.act(op, ctx);
+                        }
+                        CloseSettings => self.close_settings(),
+                        PinTab(_) | MoveTab(..) | Close(_) | OpenBin | CloseBin | Shelf
+                        | ArchiveTab(_) | CloseArchive(_) | DeviceTab | CloseDevice
+                        | CloseShelf => self.act(op, ctx),
+                        _ => {}
+                    }
+                    ctx.request_repaint();
+                }
+            }
+            if self.appearance.is_some() {
+                self.appearance_ui(ctx);
+            }
+            self.quick_window(ctx);
+            return;
+        }
+        if !special {
             egui::TopBottomPanel::bottom("status")
                 .frame(
                     Frame::new()
@@ -1871,13 +2598,29 @@ impl App {
                             if ui.button(format!("Operations ({count})")).clicked() {
                                 action = Some(Operations);
                             }
-                            job_progress(ui, job);
+                            ui.vertical(|ui| job_progress(ui, job));
                         });
+                    }
+                    if self.busy {
+                        if let Some((counter, total)) = &self.delete_progress {
+                            let done = counter.load(Relaxed);
+                            let label =
+                                format!("Deleting permanently… {done} of {total} selected items");
+                            crate::progress::bar(
+                                ui,
+                                &label,
+                                done,
+                                if *total > 1 { *total } else { 0 },
+                                true,
+                            );
+                        } else {
+                            crate::progress::bar(ui, self.busy_label, 0, 0, true);
+                        }
                     }
                     let status = if let Some(prefix) = active.jump.status(ctx) {
                         prefix
                     } else if self.busy {
-                        "Working…".to_string()
+                        self.busy_label.to_string()
                     } else if !self.notice.is_empty() {
                         self.notice.clone()
                     } else if active.home() {
@@ -1936,8 +2679,8 @@ impl App {
                                 action = Some(LinkPanes);
                             }
                         }
-                        ui.add(
-                            egui::Label::new(RichText::new(status).size(13.).color(
+                        let status_row = ui.add(
+                            egui::Label::new(RichText::new(&status).size(13.).color(
                                 if self.notice.is_empty() {
                                     muted()
                                 } else {
@@ -1946,6 +2689,21 @@ impl App {
                             ))
                             .truncate(),
                         );
+                        ctx.accesskit_node_builder(status_row.id, |node| {
+                            node.set_live(egui::accesskit::Live::Polite);
+                            if let Some((pos, row)) = active.cursor.and_then(|pos| {
+                                Some((pos, active.rows.get(*active.visible.get(pos)?)?))
+                            }) {
+                                node.set_label(format!(
+                                    "{}, {}. {} of {}. {}",
+                                    row.name,
+                                    if row.dir { "Folder" } else { &row.kind },
+                                    pos + 1,
+                                    active.visible.len(),
+                                    status
+                                ));
+                            }
+                        });
                     });
                 });
         }
@@ -1960,319 +2718,324 @@ impl App {
                         .inner_margin(11),
                 )
                 .show(ctx, |ui| {
+                    sidebar::scroll_style(ui);
                     egui::ScrollArea::vertical().show(ui, |ui| {
                         if cmd(
                             ui,
                             "\u{e80f}",
                             "Home",
                             ui.available_width(),
-                            !self.bin.open && active.home(),
+                            !special && active.home(),
                         )
                         .clicked()
                         {
                             action = Some(Open(HOME.into()))
                         }
-                        if sidebar_heading(
-                            ui,
-                            "\u{e718}",
-                            "Favorites",
-                            "Pin this folder, reorder or unpin",
-                        ) {
-                            action = Some(Favorites);
-                        }
-                        if let Some(op) = horizon::pins(ui, &self.favorites, &active.at) {
-                            action = Some(op);
-                        }
-
+                        use sidebar::Glyph;
+                        let mut tools = false;
+                        let selected = if special {
+                            Path::new("")
+                        } else {
+                            active.at.as_path()
+                        };
+                        for section in
+                            crate::personalization::customize::visible(&prefs.custom.sidebar)
                         {
-                            if self.favorites.pins.iter().any(|p| p.lower && p.icon != 6) {
-                                ui.separator();
+                            if matches!(section, 2 | 3) && !tools {
+                                sidebar::heading(ui, "TOOLS");
                             }
-                            for pin in self
-                                .favorites
-                                .pins
-                                .iter()
-                                .filter(|p| p.lower && p.icon != 6)
-                            {
-                                let b = cmd(
-                                    ui,
-                                    PIN_ICONS[pin.icon],
-                                    &pin.title,
-                                    168.,
-                                    active.at == pin.path,
-                                )
-                                .on_hover_text(pin.path.display().to_string());
-                                if let Some(a) = favorite_action(b, &pin.path) {
-                                    action = Some(a)
-                                }
-                            }
-                        }
+                            tools = matches!(section, 2 | 3);
+                            match section {
+                                1 => {
+                                    if horizon::section_header(ui, "Favorites") {
+                                        action = Some(Favorites);
+                                    }
+                                    if let Some(op) = horizon::pins(ui, &self.favorites, &active.at)
+                                    {
+                                        action = Some(op);
+                                    }
 
-                        let width = ui.available_width() - 5.;
-                        if cmd(ui, "\u{e74d}", "Recycle Bin", width, self.bin.open).clicked() {
-                            action = Some(OpenBin);
-                        }
-                        let shelf = cmd(ui, "\u{e7b8}", "Shelf", width, false);
-                        symbol(
-                            ui,
-                            shelf.rect.left_center() + vec2(88., 0.),
-                            "\u{e76c}",
-                            11.,
-                            muted(),
-                        );
-                        if !self.shelf.items.is_empty() {
-                            ui.painter().text(
-                                shelf.rect.right_center() - vec2(7., 0.),
-                                Align2::RIGHT_CENTER,
-                                self.shelf.items.len(),
-                                FontId::proportional(13.),
-                                muted(),
-                            );
-                        }
-                        if shelf.clicked() {
-                            action = Some(Shelf);
-                        }
-                        ui.separator();
-                        let pc = cmd(ui, "\u{e977}", "This PC", width, false);
-                        if pc.hovered() || self.pc_collapsed {
-                            symbol(
-                                ui,
-                                pc.rect.right_center() - vec2(12., 0.),
-                                if self.pc_collapsed {
-                                    "\u{e76c}"
-                                } else {
-                                    "\u{e70d}"
-                                },
-                                11.,
-                                muted(),
-                            );
-                        }
-                        if pc.clicked() {
-                            self.pc_collapsed = !self.pc_collapsed;
-                        }
-                        if !self.pc_collapsed {
-                            {
-                                ui.push_id("cloud-sidebar", |ui| {
-                                    let profile =
-                                        self.favorites.pins.iter().filter(|pin| pin.icon == 6).map(
-                                            |pin| {
-                                                let name = if pin.title == "Profile" {
-                                                    pin.path
-                                                        .file_name()
-                                                        .and_then(|n| n.to_str())
-                                                        .unwrap_or(&pin.title)
-                                                } else {
-                                                    &pin.title
-                                                };
-                                                (&pin.path, name, true)
-                                            },
-                                        );
-                                    let cloud = self
-                                        .clouds
-                                        .iter()
-                                        .filter(|_| self.personal.show_cloud)
-                                        .map(|root| (&root.path, root.name.as_str(), false));
-                                    for (p, name, is_profile) in profile.chain(cloud) {
-                                        if !is_profile && self.drive_menu.hidden.contains(p) {
-                                            continue;
-                                        }
-                                        let (_, r) =
-                                            ui.allocate_space(vec2(ui.available_width() - 5., 34.));
-                                        let arrow =
-                                            Rect::from_min_size(r.min, vec2(20., r.height()));
-                                        let b = ui.interact(
-                                            Rect::from_min_max(pos2(arrow.right(), r.top()), r.max),
-                                            ui.id().with(("cloud", p)),
-                                            Sense::click(),
-                                        );
-                                        let on = active.at == *p;
-                                        if b.hovered() || on {
-                                            glass(ui, r, on)
-                                        }
-                                        self.cloud_tree.arrow(ui, arrow, p, self.demo);
-                                        symbol(
-                                            ui,
-                                            pos2(r.left() + 32., r.center().y),
-                                            if is_profile { "\u{e77b}" } else { "\u{e753}" },
-                                            18.,
-                                            horizon::navigation_icon(if is_profile {
-                                                C::from_rgb(183, 160, 250)
-                                            } else {
-                                                C::from_rgb(69, 188, 249)
-                                            }),
-                                        );
-                                        layouts::caption(
-                                            ui,
-                                            Rect::from_min_max(
-                                                pos2(r.left() + 49., r.top()),
-                                                r.max,
-                                            ),
-                                            name,
-                                            false,
-                                            14.,
-                                            ink(),
-                                        );
-                                        let click = if is_profile {
-                                            favorite_action
-                                        } else {
-                                            drive_action
-                                        };
-                                        if let Some(op) = click(
-                                            b.on_hover_text(p.display().to_string())
-                                                .on_hover_cursor(egui::CursorIcon::PointingHand),
-                                            p,
-                                        ) {
-                                            action = Some(op)
-                                        }
-                                        if let Some(op) =
-                                            self.cloud_tree.rows(ui, p, &active.at, self.demo, 1)
+                                    {
+                                        if self
+                                            .favorites
+                                            .pins
+                                            .iter()
+                                            .any(|p| p.lower && p.icon != 6)
                                         {
-                                            action = Some(op)
+                                            ui.separator();
+                                        }
+                                        for pin in self
+                                            .favorites
+                                            .pins
+                                            .iter()
+                                            .filter(|p| p.lower && p.icon != 6)
+                                        {
+                                            let b = cmd(
+                                                ui,
+                                                PIN_ICONS[pin.icon],
+                                                &pin.title,
+                                                168.,
+                                                active.at == pin.path,
+                                            )
+                                            .on_hover_text(pin.path.display().to_string());
+                                            if let Some(a) = favorite_action(b, &pin.path) {
+                                                action = Some(a)
+                                            }
                                         }
                                     }
-                                });
-                            }
-
-                            if !self.drive_menu.hidden.is_empty()
-                                && ui.small_button("Show hidden drives").clicked()
-                            {
-                                action = Some(ResetDrives);
-                            }
-                            for (p, net, local_capacity, name) in &self.drives {
-                                if self.drive_menu.hidden.contains(p) {
-                                    continue;
                                 }
-                                let state = self.probes.state(p);
-                                let capacity = if *net {
-                                    state.capacity()
-                                } else {
-                                    *local_capacity
-                                };
-                                let (_, r) =
-                                    ui.allocate_space(vec2(ui.available_width() - 5., 38.));
-                                let arrow = Rect::from_min_size(r.min, vec2(20., r.height()));
-                                let b = ui.interact(
-                                    Rect::from_min_max(pos2(arrow.right(), r.top()), r.max),
-                                    ui.id().with(("drive", p)),
-                                    Sense::click(),
-                                );
-                                if b.hovered() || active.at == *p {
-                                    glass(ui, r, active.at == *p);
+                                2 => {
+                                    if sidebar::row(
+                                        ui,
+                                        Glyph::Bin,
+                                        "Recycle Bin",
+                                        self.bin.active(),
+                                        "",
+                                    )
+                                    .clicked()
+                                    {
+                                        action = Some(OpenBin);
+                                    }
                                 }
-                                self.drive_tree.arrow(ui, arrow, p, self.demo);
-                                let y = r.center().y - 1.;
-                                symbol(
-                                    ui,
-                                    pos2(r.left() + 32., y),
-                                    if *net { "\u{e968}" } else { "\u{eda2}" },
-                                    17.,
-                                    ink(),
-                                );
-                                let x = r.left() + 48.;
-                                let end = r.right() - 6.;
-                                let mut stop = end;
-                                if let Some((free, total)) = capacity {
-                                    let label = if free >= 1 << 40 {
-                                        format!("{:.1} TB", free as f64 / (1u64 << 40) as f64)
-                                    } else if free >= 1 << 30 {
-                                        format!("{} GB", free >> 30)
+                                3 => {
+                                    let count = if self.shelf.items.is_empty() {
+                                        String::new()
                                     } else {
-                                        bytes(free)
+                                        self.shelf.items.len().to_string()
                                     };
-                                    stop = ui
-                                        .painter()
-                                        .text(
-                                            pos2(end, y),
-                                            Align2::RIGHT_CENTER,
-                                            label,
-                                            FontId::proportional(12.),
-                                            horizon::navigation_icon(muted()),
+                                    if sidebar::row(
+                                        ui,
+                                        Glyph::Shelf,
+                                        "Shelf",
+                                        self.shelf.active(),
+                                        &count,
+                                    )
+                                    .clicked()
+                                    {
+                                        action = Some(Shelf);
+                                    }
+                                }
+                                4 => {
+                                    sidebar::heading(ui, "DEVICES");
+                                    let pc = sidebar::row(ui, Glyph::Pc, "This PC", false, "");
+                                    let mut arrow = pc.clone();
+                                    arrow.rect.set_width(20.);
+                                    sidebar::chevron(ui, &arrow, !self.pc_collapsed);
+                                    if pc.clicked() {
+                                        self.pc_collapsed = !self.pc_collapsed;
+                                    }
+                                    if !self.pc_collapsed {
+                                        if sidebar::row(
+                                            ui,
+                                            Glyph::Phone,
+                                            "Portable devices",
+                                            self.devices.active() && self.devices.title().is_none(),
+                                            "",
                                         )
-                                        .left()
-                                        - 6.;
-                                    let used =
-                                        (1. - free as f32 / total.max(1) as f32).clamp(0., 1.);
-                                    ui.painter().hline(
-                                        x..=end,
-                                        r.bottom() - 5.,
-                                        Stroke::new(1.7_f32, frost(34)),
-                                    );
-                                    ui.painter().hline(
-                                        x..=x + (end - x) * used,
-                                        r.bottom() - 5.,
-                                        Stroke::new(1.7_f32, accent()),
-                                    );
-                                }
-                                let suffix = format!(
-                                    " ({})",
-                                    p.display().to_string().trim_end_matches('\\')
-                                );
-                                let title = format!("{name}{suffix}");
-                                let display = fit_label(name, &suffix, stop - x, |s| {
-                                    ui.painter()
-                                        .layout_no_wrap(s, FontId::proportional(14.), ink())
-                                        .size()
-                                        .x
-                                });
-                                ui.painter().text(
-                                    pos2(x, y),
-                                    Align2::LEFT_CENTER,
-                                    display,
-                                    FontId::proportional(14.),
-                                    ink(),
-                                );
-                                let detail = capacity
-                                    .map(|(free, total)| {
-                                        format!("{} free of {}", bytes(free), bytes(total))
-                                    })
-                                    .unwrap_or_else(|| {
-                                        if *net {
-                                            state.label().to_owned()
-                                        } else {
-                                            p.display().to_string()
+                                        .clicked()
+                                        {
+                                            action = Some(Devices);
                                         }
-                                    });
-                                let b = b
-                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                    .on_hover_text(format!("{title}\n{detail}"));
-                                if let Some(op) = drive_action(b, p) {
-                                    action = Some(op);
+                                        for d in self.directory.items.iter().filter(|d| !d.disk()) {
+                                            let (b, _) = sidebar::Storage {
+                                                name: &d.name,
+                                                path: None,
+                                                cap: d.free.zip(d.size),
+                                                current: self.devices.displaying(d),
+                                                status: "Portable device",
+                                                disk: false,
+                                            }
+                                            .draw(ui);
+                                            if b.clicked() {
+                                                action = Some(Device(d.clone()));
+                                            }
+                                        }
+                                        {
+                                            ui.push_id("cloud-sidebar", |ui| {
+                                                let profile = self
+                                                    .favorites
+                                                    .pins
+                                                    .iter()
+                                                    .filter(|pin| pin.icon == 6)
+                                                    .map(|pin| {
+                                                        let name = if pin.title == "Profile" {
+                                                            pin.path
+                                                                .file_name()
+                                                                .and_then(|n| n.to_str())
+                                                                .unwrap_or(&pin.title)
+                                                        } else {
+                                                            &pin.title
+                                                        };
+                                                        (&pin.path, name, true)
+                                                    });
+                                                let cloud = self
+                                                    .clouds
+                                                    .iter()
+                                                    .filter(|_| self.personal.show_cloud)
+                                                    .map(|root| {
+                                                        (&root.path, root.name.as_str(), false)
+                                                    });
+                                                let mut personal = profile
+                                                    .chain(cloud)
+                                                    .filter(|(p, _, profile)| {
+                                                        *profile
+                                                            || !self.drive_menu.hidden.contains(*p)
+                                                    })
+                                                    .peekable();
+                                                if personal.peek().is_some() {
+                                                    sidebar::heading(ui, "PERSONAL");
+                                                }
+                                                for (p, name, is_profile) in personal {
+                                                    let icon = if is_profile {
+                                                        Glyph::User
+                                                    } else if name.to_lowercase().contains("proton")
+                                                    {
+                                                        Glyph::Proton
+                                                    } else {
+                                                        Glyph::Cloud
+                                                    };
+                                                    let (b, arrow) = sidebar::root(
+                                                        ui,
+                                                        p,
+                                                        name,
+                                                        icon,
+                                                        selected == p,
+                                                    );
+                                                    self.cloud_tree.arrow(ui, arrow, p, self.demo);
+                                                    let click = if is_profile {
+                                                        favorite_action
+                                                    } else {
+                                                        drive_action
+                                                    };
+                                                    if let Some(op) = click(b, p) {
+                                                        action = Some(op);
+                                                    }
+                                                    if let Some(op) = self.cloud_tree.rows(
+                                                        ui,
+                                                        p,
+                                                        selected,
+                                                        self.demo,
+                                                        1,
+                                                        icon.color(),
+                                                    ) {
+                                                        action = Some(op);
+                                                    }
+                                                }
+                                            });
+                                        }
+                                        let mut drives = self
+                                            .drives
+                                            .iter()
+                                            .filter(|(p, _, _, _)| {
+                                                !self.drive_menu.hidden.contains(p)
+                                            })
+                                            .peekable();
+                                        let mut disks = self
+                                            .directory
+                                            .items
+                                            .iter()
+                                            .filter(|d| {
+                                                d.disk()
+                                                    && !self.drives.iter().any(
+                                                        |(_, _, _, label)| {
+                                                            label.eq_ignore_ascii_case(&d.name)
+                                                        },
+                                                    )
+                                            })
+                                            .peekable();
+                                        if drives.peek().is_some()
+                                            || disks.peek().is_some()
+                                            || !self.drive_menu.hidden.is_empty()
+                                        {
+                                            sidebar::heading(ui, "DRIVES");
+                                        }
+                                        if !self.drive_menu.hidden.is_empty()
+                                            && ui.small_button("Show hidden drives").clicked()
+                                        {
+                                            action = Some(ResetDrives);
+                                        }
+                                        for (p, net, local_capacity, name) in drives {
+                                            let state = self.probes.state(p);
+                                            let cap = if *net {
+                                                state.capacity()
+                                            } else {
+                                                *local_capacity
+                                            };
+                                            let (b, arrow) = sidebar::Storage {
+                                                name,
+                                                path: Some(p),
+                                                cap,
+                                                current: selected == p,
+                                                status: if *net {
+                                                    state.label()
+                                                } else {
+                                                    "Capacity unavailable"
+                                                },
+                                                disk: true,
+                                            }
+                                            .draw(ui);
+                                            self.drive_tree.arrow(ui, arrow, p, self.demo);
+                                            if let Some(op) = drive_action(b, p) {
+                                                action = Some(op);
+                                            }
+                                            if let Some(op) = self.drive_tree.rows(
+                                                ui,
+                                                p,
+                                                selected,
+                                                self.demo,
+                                                1,
+                                                Glyph::Disk.color(),
+                                            ) {
+                                                action = Some(op);
+                                            }
+                                        }
+                                        for d in disks {
+                                            let (b, _) = sidebar::Storage {
+                                                name: &d.name,
+                                                path: None,
+                                                cap: d.free.zip(d.size),
+                                                current: self.devices.displaying(d),
+                                                status: "Portable storage",
+                                                disk: true,
+                                            }
+                                            .draw(ui);
+                                            if b.clicked() {
+                                                action = Some(Device(d.clone()));
+                                            }
+                                        }
+                                    }
                                 }
-                                if let Some(op) =
-                                    self.drive_tree.rows(ui, p, &active.at, self.demo, 1)
-                                {
-                                    action = Some(op);
+                                _ => {
+                                    if horizon::section_header(ui, "Network") {
+                                        action = Some(AddNetwork);
+                                    }
+                                    for (name, p) in self.network.locations() {
+                                        if self.drive_menu.hidden.contains(p) {
+                                            continue;
+                                        }
+                                        let state = self.probes.state(p);
+                                        let b = cmd(ui, "\u{e968}", name, 166., active.at == p)
+                                            .on_hover_text(format!(
+                                                "{} · {}",
+                                                p.display(),
+                                                state.label()
+                                            ));
+                                        ui.painter().circle_filled(
+                                            b.rect.right_center() - vec2(4., 0.),
+                                            3.5,
+                                            if state.online() {
+                                                C::from_rgb(99, 212, 159)
+                                            } else if state.retryable() {
+                                                C::GOLD
+                                            } else {
+                                                muted()
+                                            },
+                                        );
+                                        if let Some(op) = drive_action(b, p) {
+                                            action = Some(op);
+                                        }
+                                    }
                                 }
-                            }
-                        }
-                        if sidebar_heading(
-                            ui,
-                            "\u{e774}",
-                            "Network",
-                            "Add network location · Ctrl+Shift+M",
-                        ) {
-                            action = Some(AddNetwork);
-                        }
-                        for (name, p) in self.network.locations() {
-                            if self.drive_menu.hidden.contains(p) {
-                                continue;
-                            }
-                            let state = self.probes.state(p);
-                            let b = cmd(ui, "\u{e968}", name, 166., active.at == p)
-                                .on_hover_text(format!("{} · {}", p.display(), state.label()));
-                            ui.painter().circle_filled(
-                                b.rect.right_center() - vec2(4., 0.),
-                                3.5,
-                                if state.online() {
-                                    C::from_rgb(99, 212, 159)
-                                } else if state.retryable() {
-                                    C::GOLD
-                                } else {
-                                    muted()
-                                },
-                            );
-                            if let Some(op) = drive_action(b, p) {
-                                action = Some(op);
                             }
                         }
                     });
@@ -2281,64 +3044,110 @@ impl App {
                     }
                 });
         }
-        if self.bin.open {
+        if !self.focus_mode || special {
+            action = self.tab_strip(ctx).or(action);
+        }
+        if self.archive.active() {
+            if self.preview && self.archive.can_preview() && ctx.available_rect().width() > 800. {
+                egui::SidePanel::right("preview")
+                    .exact_width(preview_width.min(ctx.available_rect().width() * 0.38))
+                    .resizable(false)
+                    .frame(panel())
+                    .show(ctx, |ui| {
+                        small(ui, "PREVIEW");
+                        self.preview_body(ui);
+                    });
+            }
+            self.archive_tab(ctx, action);
+            return;
+        }
+        if self.devices.active() {
+            if self.preview {
+                egui::SidePanel::right("preview")
+                    .exact_width(preview_width)
+                    .resizable(false)
+                    .frame(panel())
+                    .show(ctx, |ui| {
+                        ui.horizontal(|ui| {
+                            small(ui, "PREVIEW");
+                            if ui.small_button("Quick Look  F3").clicked() {
+                                action = Some(QuickLook);
+                            }
+                        });
+                        self.preview_body(ui);
+                        if !modal {
+                            pane_sizes::edge(
+                                ui,
+                                false,
+                                &mut self.personal.preview_width,
+                                preview_width,
+                            );
+                        }
+                    });
+            }
+            self.device_tab(ctx, action);
+            self.quick_window(ctx);
+            return;
+        }
+        if special {
             self.drag = None;
+            let shelf = self.shelf.active();
+            action = action.or_else(|| {
+                ctx.input(|i| {
+                    if !i.modifiers.ctrl || i.modifiers.alt {
+                        return None;
+                    }
+                    if i.modifiers.shift {
+                        if i.key_pressed(Key::T) {
+                            return Some(Reopen);
+                        }
+                        return i.key_pressed(Key::S).then_some(Shelf);
+                    }
+                    [
+                        (Key::W, if shelf { CloseShelf } else { CloseBin }),
+                        (Key::T, New),
+                        (Key::Comma, Personalize),
+                    ]
+                    .into_iter()
+                    .find_map(|(key, action)| i.key_pressed(key).then_some(action))
+                })
+            });
             let locked = self.busy || self.transferring();
             let reviewing = self.bin.reviewing();
             let intent = egui::CentralPanel::default()
                 .frame(panel())
-                .show(ctx, |ui| self.bin.draw(ui, self.demo, locked))
+                .show(ctx, |ui| {
+                    if shelf {
+                        self.shelf_ui(ui);
+                        ctx.input(|i| {
+                            i.key_pressed(Key::Escape)
+                                || i.modifiers.alt && i.key_pressed(Key::ArrowLeft)
+                        })
+                        .then_some(Back)
+                    } else {
+                        self.bin.draw(ui, self.demo, locked)
+                    }
+                })
                 .inner;
-            if !self.bin.writing && !reviewing && !self.bin.reviewing() {
+            if !self.bin.writing && !reviewing && !self.bin.reviewing() && self.dialog.is_none() {
                 if let Some(op) = intent.or(action) {
                     match op {
-                        Refresh | OpenBin => self.bin.show(ctx, self.demo),
-                        Back => self.bin.open = false,
-                        ToggleSidebar | FocusMode => self.act(op, ctx),
+                        Refresh if !shelf => self.bin.refresh(ctx, self.demo),
+                        ArchiveTab(_) | CloseArchive(_) | DeviceTab | CloseDevice
+                        | ToggleSidebar | FocusMode | OpenBin | CloseBin | Close(_)
+                        | CloseSettings | CloseShelf | Shelf | Personalize => self.act(op, ctx),
                         _ => {
-                            self.bin.open = false;
-                            self.act(op, ctx);
+                            self.shelf.park();
+                            self.bin.park();
+                            if !matches!(op, Back) {
+                                self.act(op, ctx);
+                            }
                         }
                     }
                     ctx.request_repaint();
                 }
             }
             return;
-        }
-        if !self.focus_mode {
-            egui::TopBottomPanel::top("tabs")
-                .frame(
-                    Frame::new()
-                        .inner_margin(6)
-                        .fill(horizon::chrome(palette::current().layer(111))),
-                )
-                .show(ctx, |ui| {
-                    egui::ScrollArea::horizontal()
-                        .max_height(42.)
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 5.;
-                                for (j, t) in self.tabs.iter().enumerate() {
-                                    if let Some(op) = tab_chip(ui, j, &t.at, j == current) {
-                                        action = Some(op)
-                                    }
-                                }
-                                if ui
-                                    .add_sized(
-                                        [32., 32.],
-                                        egui::Button::new(
-                                            RichText::new("+").size(21.).color(muted()),
-                                        )
-                                        .frame(false),
-                                    )
-                                    .on_hover_text("New tab · Ctrl+T")
-                                    .clicked()
-                                {
-                                    action = Some(New)
-                                }
-                            })
-                        });
-                });
         }
         if self.preview_visible() {
             egui::SidePanel::right("preview")
@@ -2408,7 +3217,7 @@ impl App {
                                 } else {
                                     None
                                 };
-                                op = horizon::launcher(ui, &mut t.launcher, focus);
+                                op = horizon::launcher(ui, &mut t.launcher, focus, &prefs.custom);
                             } else {
                                 ui.horizontal(|ui| {
                                     let slim = ui.available_width() < 330.;
@@ -2440,7 +3249,14 @@ impl App {
                                     let width = (ui.available_width()
                                         - if wide { 555. } else { 0. })
                                     .max(30.);
-                                    if let Some(a) = path_bar(ui, t, width, focus) {
+                                    if let Some(a) = path_bar(
+                                        ui,
+                                        t,
+                                        width,
+                                        focus,
+                                        &self.recent_locations,
+                                        &self.drives,
+                                    ) {
                                         op = Some(a);
                                     }
                                     if wide {
@@ -2558,7 +3374,7 @@ impl App {
                             if let Some(req) = &t.request {
                                 if !req.automatic {
                                     ui.horizontal(|ui| {
-                                        ui.spinner();
+                                        crate::progress::busy(ui);
                                         if ui.small_button("Cancel").clicked() {
                                             op = Some(StopListing);
                                         }
@@ -2610,11 +3426,14 @@ impl App {
                                     &self.drives,
                                     &self.network,
                                     &self.probes,
+                                    &self.directory.items,
+                                    &prefs.custom,
                                 )
                             } else {
                                 if !palette::current().contrast {
                                     self.wallpaper.paint(ui, content_rect);
                                 }
+                                details::media::update(ctx, t);
                                 if t.layout == 0 {
                                     let cloud = crate::cloud::contains(&self.clouds, &t.at);
                                     listing(
@@ -2637,6 +3456,8 @@ impl App {
                                             details::Mode::Local
                                         },
                                     )
+                                } else if t.layout == 3 && t.at.is_absolute() {
+                                    layouts::miller::show(ui, t, &mut self.drag, id)
                                 } else {
                                     layouts::listing(ui, t, &mut self.drag, id)
                                 }
@@ -2651,6 +3472,17 @@ impl App {
                                 if let Some(pos) = ctx
                                     .pointer_interact_pos()
                                     .filter(|p| content_rect.contains(*p))
+                                    .filter(|p| {
+                                        t.layout != 3
+                                            || ui
+                                                .data(|d| {
+                                                    d.get_temp::<Rect>(ui.make_persistent_id((
+                                                        "current-column-area",
+                                                        id,
+                                                    )))
+                                                })
+                                                .is_some_and(|r| r.contains(*p))
+                                    })
                                 {
                                     op = Some(Background(pos))
                                 }
@@ -2704,7 +3536,19 @@ impl App {
                 }
             })
         };
+        let hovered_tab = ctx
+            .data_mut(|d| d.remove_temp::<usize>(egui::Id::new("hover-tab")))
+            .filter(|&i| i < self.tabs.len());
         let destination = |from: Option<usize>| {
+            if let Some(j) = hovered_tab.or_else(|| drop_at.map(|slot| self.panes[slot])) {
+                let t = &self.tabs[j];
+                if t.pending.is_some() || t.unavailable {
+                    return None;
+                }
+                if hovered_tab.is_some() {
+                    return (!t.home() && Some(j) != from).then(|| t.at.clone());
+                }
+            }
             folder.clone().or_else(|| {
                 let slot = drop_at?;
                 let tab = self.panes[slot];
@@ -2713,7 +3557,12 @@ impl App {
         };
         if !modal {
             if let Some((from, paths)) = internal {
-                if let Some(dest) = destination(Some(from)) {
+                let archive = ctx.data(|d| d.get_temp::<usize>(egui::Id::new("hover-archive")));
+                if let Some(n) = archive.filter(|&n| n < self.archive_tabs.len()) {
+                    self.activate_archive(n);
+                    self.archive.add_paths(paths, ctx);
+                    ctx.request_repaint();
+                } else if let Some(dest) = destination(Some(from)) {
                     if let Some(slot) = drop_at {
                         self.active = slot;
                     }
@@ -2725,7 +3574,7 @@ impl App {
                         self.active = slot;
                     }
                     action = Some(IntoFolder(external, dest, Some(Mode::Copy)))
-                } else if drop_at.is_none() && !self.tabs[current].home() {
+                } else if drop_at.is_none() && hovered_tab.is_none() && !self.tabs[current].home() {
                     action = Some(Drop(external))
                 }
             } else if let Some((from, paths)) = &self.drag {
@@ -2756,6 +3605,19 @@ impl App {
                 );
             }
         }
+        let spring = if !modal
+            && action.is_none()
+            && !released
+            && (self.drag.is_some() || ctx.input(|i| !i.raw.hovered_files.is_empty()))
+        {
+            hovered_tab
+                .filter(|&j| j != current)
+                .map(navigation::Hover::Tab)
+                .or_else(|| Some(navigation::Hover::Folder(self.panes[drop_at?], folder?)))
+        } else {
+            None
+        };
+        self.spring_open(spring, ctx);
         if self.operations {
             let can_undo = !self.busy && !self.transferring();
             if let Some(op) = operations_window(ctx, &self.jobs, &mut self.workers, can_undo) {
@@ -2770,10 +3632,18 @@ impl App {
         }
         self.quick_window(ctx);
         if self.dialog.is_none() {
-            if self.disks.open {
+            if let Some(panel) = self.print_panel.as_mut() {
+                if panel.show(ctx, &mut self.notice) {
+                    self.print_panel = None;
+                }
+            } else if self.hash_panel.is_some() {
+                self.hash_ui(ctx);
+            } else if self.chooser.is_some() {
+                self.chooser_ui(ctx);
+            } else if self.disks.open {
                 self.disks_ui(ctx);
-            } else if self.appearance.is_some() {
-                self.appearance_ui(ctx);
+            } else if self.devices.open {
+                self.device_chooser(ctx);
             } else if self.archive.open {
                 self.archive_ui(ctx);
             } else if self.finder.open {
@@ -2782,8 +3652,6 @@ impl App {
                 self.drive_menu_ui(ctx);
             } else if self.network.open {
                 self.network_ui(ctx);
-            } else if self.shelf.open {
-                self.shelf_ui(ctx);
             } else if self.compare.open {
                 self.compare_ui(ctx);
             } else if self.batch.open {
@@ -2831,6 +3699,8 @@ impl App {
                         ui.add(egui::Label::new(dialog.detail.as_str()).wrap());
                     });
                 let mut confirm = match &dialog.op {
+                    Some(Change::Print(..))=>"Print",
+                    Some(Change::Owner(_))=>"Take ownership",
                     Some(Change::Cloud(_, true)) => "Keep on device",
                     Some(Change::Cloud(_, false)) => "Free up space",
                     _ => "Confirm",
@@ -2861,7 +3731,7 @@ impl App {
                     );
                     let note = match mode {
                         Mode::Move => concat!(
-                            "Across drives, Orbit verifies the copy and keeps a backup on the ",
+                            "Across drives, MonkeyRoam verifies the copy and keeps a backup on the ",
                             "source drive. This does not free space there. Cancelling leaves ",
                             "completed moves in their new location."
                         ),
@@ -2908,7 +3778,7 @@ impl App {
                         cancel = true
                     }
                     if matches!(dialog.op, Some(Change::CheckingDelete(_))) {
-                        ui.spinner();
+                        crate::progress::busy(ui);
                         ui.weak("Checking selection…");
                     } else if matches!(dialog.op, Some(Change::Permanent(_))) {
                         let button = egui::Button::new(
@@ -2947,7 +3817,7 @@ mod breadcrumb_tests {
                 },
                 |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
-                        action = path_bar(ui, &mut tab, 410., focus);
+                        action = path_bar(ui, &mut tab, 410., focus, &Default::default(), &[]);
                     });
                 },
             );
@@ -2981,8 +3851,257 @@ mod breadcrumb_tests {
                 assert!(matches!(a,Some(Action::Open(path)) if path==Path::new(r"C:\Studio")));
             }
         }
+        let pos = pos2(330., 24.);
+        frame(false, vec![Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            frame(
+                false,
+                vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    },
+                ],
+            );
+        }
+        frame(false, vec![]);
+        assert!(
+            ctx.wants_keyboard_input(),
+            "click should enter address editing"
+        );
+        frame(false, vec![Event::Text("CmD".into())]);
+        let (typed, _) = frame(false, vec![]);
+        assert!(explorer::has_focus_ring(&typed));
+        assert!(
+            typed
+                .shapes
+                .iter()
+                .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="CmD")),
+            "typing should replace entire path"
+        );
+        let (_, action) = frame(
+            false,
+            vec![Event::Key {
+                key: Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Default::default(),
+            }],
+        );
+        assert!(
+            matches!(action,Some(Action::LaunchTerminal(crate::properties::TerminalKind::Cmd,path)) if path==Path::new(r"C:\Studio\Music"))
+        );
         frame(true, vec![]);
         frame(false, vec![]);
         assert!(ctx.wants_keyboard_input());
     }
+}
+
+#[test]
+fn tab_strip_drag_and_context_menu() {
+    let ctx = Context::default();
+    theme(&ctx);
+    let mut app = App::start(&ctx, vec![HOME.into()], true);
+    app.tabs.push(model::Tab::new(r"C:\Second".into()));
+    let frame = |events| {
+        let mut op = None;
+        let output = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(850., 530.))),
+                events,
+                ..Default::default()
+            },
+            |ctx| op = app.tab_strip(ctx),
+        );
+        (output, op)
+    };
+    frame(vec![]);
+    let (out, _) = frame(vec![]);
+    let point = |s: &str| {
+        out.shapes
+            .iter()
+            .find_map(|x| match &x.shape {
+                egui::Shape::Text(t) if t.galley.text() == s => Some(t.pos + t.galley.size() * 0.5),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let (a, b) = (point("Home"), point("Second"));
+    let button = |pos, pressed, button| {
+        vec![
+            Event::PointerMoved(pos),
+            Event::PointerButton {
+                pos,
+                pressed,
+                button,
+                modifiers: Default::default(),
+            },
+        ]
+    };
+    frame(button(a, true, egui::PointerButton::Primary));
+    frame(vec![Event::PointerMoved(b)]);
+    assert!(matches!(
+        frame(button(b, false, egui::PointerButton::Primary)).1,
+        Some(Action::MoveTab(0, 1))
+    ));
+    frame(button(a, true, egui::PointerButton::Secondary));
+    frame(button(a, false, egui::PointerButton::Secondary));
+    frame(vec![]);
+    let (out, _) = frame(vec![]);
+    assert!(out
+        .shapes
+        .iter()
+        .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="Pin tab")));
+}
+
+pub(crate) fn device_cards(
+    ui: &mut Ui,
+    devices: &[devices::Item],
+    query: &str,
+) -> Option<devices::Item> {
+    let query = query.to_lowercase();
+    let rows = devices
+        .iter()
+        .filter(|r| query.is_empty() || r.name.to_lowercase().contains(&query));
+    let cols = (((ui.available_width() + 10.) / 282.).floor() as usize)
+        .max(1)
+        .min(rows.clone().count().max(1));
+    let w = ((ui.available_width() + 10.) / cols as f32 - 10.)
+        .floor()
+        .min(415.);
+    let mut picked = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(10., 10.);
+        for item in rows {
+            if device_card(ui, item, w) {
+                picked = Some(item.clone())
+            }
+        }
+    });
+    picked
+}
+fn device_card(ui: &mut Ui, item: &devices::Item, w: f32) -> bool {
+    let (r, b) = ui.allocate_exact_size(vec2(w, 86.), Sense::click());
+    home_card(
+        ui,
+        r,
+        b.hovered() || b.has_focus(),
+        C::from_rgb(193, 162, 255),
+    );
+    let icon = if item.disk() {
+        "\u{eda2}"
+    } else if item.name.to_lowercase().contains("camera") {
+        "\u{e722}"
+    } else {
+        "\u{e8ea}"
+    };
+    symbol(
+        ui,
+        pos2(r.left() + 27., r.center().y),
+        icon,
+        25.,
+        home_accent(),
+    );
+    let x = r.left() + 51.;
+    let y = r.top();
+    let paint = ui
+        .painter()
+        .with_clip_rect(ui.clip_rect().intersect(r.shrink(6.)));
+    paint.text(
+        pos2(x, y + 20.),
+        Align2::LEFT_CENTER,
+        &item.name,
+        FontId::proportional(15.),
+        ink(),
+    );
+    let detail =
+        if let Some((free, total)) = item.free.zip(item.size).filter(|(f, t)| *t > 0 && f <= t) {
+            crate::progress::drive(
+                ui,
+                Rect::from_min_size(pos2(x, y + 36.), vec2((w - 70.).max(1.), 15.)),
+                free,
+                total,
+                home_accent(),
+            );
+            format!("{} free of {}", bytes(free), bytes(total))
+        } else {
+            "Open device".into()
+        };
+    paint.text(
+        pos2(x, y + 62.),
+        Align2::LEFT_CENTER,
+        detail,
+        FontId::proportional(13.),
+        horizon::navigation_icon(muted()),
+    );
+    b.on_hover_text(&item.name)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+}
+
+pub(crate) fn device_controls(ui: &mut Ui, t: &mut Tab) {
+    folder_bar::controls(ui, t, false, false, true);
+}
+pub(crate) fn device_listing(ui: &mut Ui, t: &mut Tab) -> Option<Action> {
+    let mut drag = None;
+    if t.layout == 0 {
+        listing(ui, t, &mut drag, usize::MAX - 3, false, details::Mode::Off)
+    } else {
+        layouts::listing(ui, t, &mut drag, usize::MAX - 3)
+    }
+}
+
+pub(crate) fn device_frame() -> egui::Frame {
+    panel()
+}
+
+pub(crate) fn move_cursor(t: &mut Tab, ctx: &Context) -> bool {
+    let m = ctx.input(|i| i.modifiers);
+    if !m.ctrl && !m.alt && !t.visible.is_empty() && t.pending.is_none() {
+        let lanes = t.lanes.max(1);
+        let (horizontal, vertical) = if t.layout == 3 {
+            (lanes, 1)
+        } else {
+            (1, lanes)
+        };
+        let end = t.visible.len() - 1;
+        let at = t.cursor.or(t.anchor).filter(|&i| i <= end);
+        let next = ctx.input(|i| {
+            let page = (i.screen_rect().height() - 230.).max(100.);
+            let step = match t.layout {
+                2 | 4 => (page / (t.tile_size + 29.)).floor().max(1.) as usize * lanes,
+                3 => lanes,
+                _ => (page / 32.).floor().max(1.) as usize,
+            };
+            if i.key_pressed(Key::PageDown) {
+                Some((at.unwrap_or(0) + step).min(end))
+            } else if i.key_pressed(Key::PageUp) {
+                Some(at.unwrap_or(end).saturating_sub(step))
+            } else if i.key_pressed(Key::Home) {
+                Some(0)
+            } else if i.key_pressed(Key::End) {
+                Some(end)
+            } else if i.key_pressed(Key::ArrowUp) {
+                Some(at.map_or(end, |x| x.saturating_sub(vertical)))
+            } else if i.key_pressed(Key::ArrowDown) {
+                Some(at.map_or(0, |x| (x + vertical).min(end)))
+            } else if i.key_pressed(Key::ArrowLeft) {
+                Some(at.map_or(end, |x| x.saturating_sub(horizontal)))
+            } else if i.key_pressed(Key::ArrowRight) {
+                Some(at.map_or(0, |x| (x + horizontal).min(end)))
+            } else {
+                None
+            }
+        });
+        if let Some(pos) = next {
+            t.select(pos, false, m.shift);
+            t.jump.reveal = true;
+            return true;
+        }
+    }
+    false
 }

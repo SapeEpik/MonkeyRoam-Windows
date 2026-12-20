@@ -146,7 +146,7 @@ fn assigned(root: &Path, id: &[u16]) -> bool {
     if volume.is_empty() || std::fs::read_to_string(file).as_deref().ok() != Some(&volume) {
         return false;
     }
-    // Never remove a mount point containing Orbit, its state or Windows.
+    // Never remove a mount point containing MonkeyRoam, its state or Windows.
     for p in [
         std::env::current_exe().ok(),
         Some(crate::model::state()),
@@ -472,7 +472,7 @@ fn assign(v: &Volume, letter: char) -> Result<(), String> {
     unsafe { SetVolumeMountPointW(PCWSTR(at.as_ptr()), PCWSTR(src.as_ptr())) }
         .map_err(|e| e.to_string())?;
     if let Some(file) = record(Path::new(&format!("{letter}:\\"))) {
-        std::fs::write(file,v.path.to_string_lossy().as_bytes()).map_err(|_|format!("Mounted as {letter}: but Orbit could not save the assignment. Use Disk Management to remove the letter."))?;
+        std::fs::write(file,v.path.to_string_lossy().as_bytes()).map_err(|_|format!("Mounted as {letter}: but MonkeyRoam could not save the assignment. Use Disk Management to remove the letter."))?;
     }
     Ok(())
 }
@@ -544,7 +544,7 @@ impl Panel {
             });
             ui.separator();
             if self.scan.is_some() {
-                ui.spinner();
+                crate::progress::busy(ui);
                 ("Mount", false)
             } else if let Some(list) = &self.volumes {
                 ui.label("Select a data volume and a free drive letter.");
@@ -599,7 +599,7 @@ impl Panel {
                         ));
                     }
                 });
-                ui.weak("Only mount trusted images. Windows keeps the disk attached after Orbit closes.");
+                ui.weak("Only mount trusted images. Windows keeps the disk attached after MonkeyRoam closes.");
                 let path = Path::new(self.image.trim().trim_matches('"'));
                 (
                     "Mount",

@@ -306,11 +306,7 @@ fn categories(ui: &mut Ui, s: &Stats) {
         Color32::from_gray(153),
     ];
     ui.spacing_mut().item_spacing.y = 3.;
-    let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 11.), Sense::hover());
-    ui.painter()
-        .rect_filled(bar, 3., Color32::from_white_alpha(14));
-    let mut x = bar.left();
-    let ratio = |n: u64| (n as f64 / s.bytes.max(1) as f64).min(1.) as f32;
+    let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 15.), Sense::hover());
     let tint = |k: &str| {
         colors[match k {
             "Audio" => 0,
@@ -322,19 +318,27 @@ fn categories(ui: &mut Ui, s: &Stats) {
             _ => 6,
         }]
     };
-    for (k, n) in &s.categories {
-        let end = (x + bar.width() * ratio(*n)).min(bar.right());
-        ui.painter().rect_filled(
-            egui::Rect::from_min_max(egui::pos2(x, bar.top()), egui::pos2(end, bar.bottom())),
-            0.,
-            tint(k),
-        );
-        x = end;
-    }
+    let parts = s
+        .categories
+        .iter()
+        .filter(|(_, n)| *n > 0)
+        .map(|(k, n)| (*n, tint(k)))
+        .collect::<Vec<_>>();
+    crate::progress::categories(ui, bar, &parts);
     ui.horizontal_wrapped(|ui| {
         for (k, n) in &s.categories {
-            ui.label(RichText::new("●").color(tint(k)));
-            ui.label(RichText::new(format!("{k}  {}", bytes(*n))).size(12.5));
+            let mut item = egui::text::LayoutJob::default();
+            item.append(
+                "\u{25cf} ",
+                0.,
+                egui::TextFormat::simple(egui::FontId::proportional(12.5), tint(k)),
+            );
+            item.append(
+                &format!("{k}  {}", bytes(*n)),
+                0.,
+                egui::TextFormat::simple(egui::FontId::proportional(12.5), ink()),
+            );
+            ui.add(egui::Label::new(item).extend());
         }
     });
     if s.bytes == 0 {
@@ -344,7 +348,6 @@ fn categories(ui: &mut Ui, s: &Stats) {
 
 fn breakdown(ui: &mut Ui, s: &Stats) {
     categories(ui, s);
-    let ratio = |n: u64| (n as f64 / s.bytes.max(1) as f64).min(1.) as f32;
     if s.child_count > 5 {
         ui.weak(format!("Largest 5 of {} entries", s.child_count));
     }
@@ -360,14 +363,7 @@ fn breakdown(ui: &mut Ui, s: &Stats) {
                 ui.label(RichText::new(bytes(*n)).color(muted()));
             });
         });
-        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 3.), Sense::hover());
-        ui.painter()
-            .rect_filled(r, 2., Color32::from_white_alpha(12));
-        ui.painter().rect_filled(
-            egui::Rect::from_min_size(r.min, vec2(r.width() * ratio(*n), 3.)),
-            2.,
-            accent(),
-        );
+        crate::progress::comparison(ui, *n, s.bytes);
     }
 }
 
@@ -491,12 +487,12 @@ impl App {
             ui.horizontal(|ui|{
                 native=ui.add_enabled(!s.applying&&!s.confirm,egui::Button::new("Windows properties…")).clicked();
                 if scanning{
-                    ui.spinner();
+                    crate::progress::busy(ui);
                     let elapsed=s.started.unwrap().elapsed().as_secs();
                     ui.label(RichText::new(format!("Counting…  {}:{:02}  ·  Totals so far",elapsed/60,elapsed%60)).color(accent()));
                     ctx.request_repaint_after(Duration::from_millis(45));
                 }else if s.stopped{ui.label(RichText::new("Stopped  ·  Partial totals").color(accent()));}
-                else if s.rx.is_some(){ui.spinner();}
+                else if s.rx.is_some(){crate::progress::busy(ui);}
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
                     if s.applying{if ui.button("Stop").clicked(){s.stop.store(true,Ordering::Relaxed);}}
                     else if s.confirm{

@@ -166,6 +166,32 @@ fn launcher_types_a_query_and_opens_live_results() {
     });
 }
 #[test]
+fn folder_search_and_address_blur_follow_focus_and_preferences() {
+    let ctx = Context::default();
+    crate::view::theme(&ctx);
+    let mut a = crate::App::start(&ctx, vec![model::HOME.into()], true);
+    a.tabs[0].arrive(r"C:\Projects".into(), crate::model::Nav::Initial, vec![]);
+    let count = |out: egui::FullOutput| {
+        ctx.tessellate(out.shapes, out.pixels_per_point)
+            .iter()
+            .filter(|s| matches!(s.primitive, egui::epaint::Primitive::Callback(_)))
+            .count()
+    };
+    frame(&mut a, &ctx, vec![], false);
+    assert_eq!(count(frame(&mut a, &ctx, vec![], false)), 2);
+    a.focus = Some(Key::L);
+    frame(&mut a, &ctx, vec![], false);
+    let edit = frame(&mut a, &ctx, vec![], false);
+    assert!(crate::view::explorer::has_focus_ring(&edit));
+    assert_eq!(count(edit), 2);
+    a.finder.sample();
+    frame(&mut a, &ctx, vec![], false);
+    assert_eq!(count(frame(&mut a, &ctx, vec![], false)), 3);
+    a.personal.frosted = false;
+    assert_eq!(count(frame(&mut a, &ctx, vec![], false)), 0);
+}
+
+#[test]
 fn keyboard_overlay_and_live_query_in_both_themes() {
     for graphite in [true, false] {
         let ctx = Context::default();
@@ -179,7 +205,8 @@ fn keyboard_overlay_and_live_query_in_both_themes() {
             frame(&mut a, &ctx, vec![], false);
         }
         let bar = frame(&mut a, &ctx, vec![], false);
-        let pos = locate(&bar, "Search Orbit")
+        assert!(!crate::view::explorer::has_focus_ring(&bar));
+        let pos = locate(&bar, "Search files")
             .or_else(|| locate(&bar, "Search files and folders"))
             .unwrap();
         if graphite {
@@ -207,6 +234,7 @@ fn keyboard_overlay_and_live_query_in_both_themes() {
             frame(&mut a, &ctx, vec![], false);
         }
         let out = frame(&mut a, &ctx, vec![], false);
+        assert!(crate::view::explorer::has_focus_ring(&out));
         for label in [
             "All locations",
             "All items",
@@ -505,7 +533,7 @@ fn packed_million_names() {
     let bytes: usize = db
         .dirs
         .values()
-        .map(|d| d.names.capacity() + d.folded.capacity() + d.path.len())
+        .map(|d| d.names.capacity() + d.folded.capacity() + d.capitals.len() + d.path.len())
         .sum();
     let start = Instant::now();
     let hits = results(&db, "D: invoice-0999-0999 ext:pdf");
@@ -551,14 +579,11 @@ fn choose_locations() {
         frame(&mut a, &ctx, vec![], false);
     }
     let out = frame(&mut a, &ctx, vec![], false);
-    for l in [
-        "Index locations",
-        "Start the indexer with Windows",
-        "Browse…",
-        "Apply",
-        "Stop indexer",
-        "Add",
-    ] {
+    assert_eq!(
+        locate(&out, "Start the indexer with Windows").is_some(),
+        !crate::STORE_BUILD
+    );
+    for l in ["Index locations", "Browse…", "Apply", "Stop indexer", "Add"] {
         assert!(locate(&out, l).is_some(), "{l}")
     }
 }
@@ -809,7 +834,7 @@ fn usage_rollups_replace_remove_and_roundtrip() {
         .data
         .write()
         .unwrap()
-        .retain(|p, _| !p.starts_with(r"D:\Art"));
+        .retain(|p, _| !p.starts_with(r"D:\Art"), &mut HashSet::new());
     assert_eq!(report().bytes, 42);
     assert_eq!(report().largest_files[0].1, 8);
     assert_eq!(source.data.read().unwrap().folders.get(r"d:\art"), None);
@@ -819,4 +844,338 @@ fn usage_rollups_replace_remove_and_roundtrip() {
     assert!(report().offline && report().bytes == 0);
     fs::write(&cache, b"Orbit names 1\nend\n").unwrap();
     assert!(load(&cache, &[root], &source.stop).is_err());
+}
+
+#[test]
+fn incremental_cache_round_trip_and_torn_tail() {
+    let tmp = Fixture::new();
+    let file = tmp.0.join("bench.names");
+    let root = tmp.0.join("Root");
+    let s = Shared::default();
+    let roots = std::slice::from_ref(&root);
+    let mut dirty = HashSet::new();
+    for i in 0..1000 {
+        let p = root.join(i.to_string());
+        put(
+            &mut s.data.write().unwrap(),
+            p.to_str().unwrap(),
+            "fMiXEd Case.TXT\nfInvoice.PDF\n",
+        );
+    }
+    cache::persist(&file, &s, &dirty, true).unwrap();
+    let before = fs::metadata(&file).unwrap().len();
+    let replaced = root.join("1");
+    put(
+        &mut s.data.write().unwrap(),
+        replaced.to_str().unwrap(),
+        "fRésumé.PDF\n",
+    );
+    dirty.insert(replaced.clone());
+    s.data
+        .write()
+        .unwrap()
+        .retain(|p, _| p != root.join("3"), &mut dirty);
+    cache::persist(&file, &s, &dirty, false).unwrap();
+    let delta = fs::metadata(&file).unwrap().len() - before;
+    eprintln!("Index snapshot {before} bytes, two directory changes {delta} bytes");
+    assert!(delta * 100 < before);
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&file)
+        .unwrap()
+        .write_all(b"[\"partial")
+        .unwrap();
+    let restored = load(&file, roots, &s.stop).unwrap();
+    assert!(restored.compact);
+    assert_eq!(restored.count, 1997);
+    assert_eq!(
+        results(&restored, "résumé")[0].path,
+        replaced.join("Résumé.PDF")
+    );
+    assert!(results(&restored, "mixed")[0]
+        .path
+        .ends_with("MiXEd Case.TXT"));
+    assert!(!restored.dirs.contains_key(&root.join("3")));
+    *s.data.write().unwrap() = restored;
+    cache::persist(&file, &s, &HashSet::new(), false).unwrap();
+    assert!(!load(&file, roots, &s.stop).unwrap().compact);
+}
+#[test]
+fn policy_and_per_location_commands() {
+    let tmp = Fixture::new();
+    let a = tmp.0.join("One");
+    let b = tmp.0.join("Two");
+    fs::create_dir_all(a.join("target")).unwrap();
+    fs::create_dir_all(a.join("Kept")).unwrap();
+    fs::create_dir_all(a.join("Private")).unwrap();
+    fs::create_dir_all(&b).unwrap();
+    let mut policy = performance::Policy {
+        skip_build: true,
+        exclude: "pRivate".into(),
+        ..Default::default()
+    };
+    let c = performance::Control::new(&policy, &a);
+    let (d, children, _) = read_scoped(&c, &a, 1, &AtomicBool::new(false)).unwrap();
+    assert_eq!(children, [a.join("Kept")]);
+    assert_eq!(d.raw(), "dKept\n");
+    policy.locations.entry(b.clone()).or_default().paused = true;
+    let mut cfg = worker::Settings {
+        enabled: true,
+        roots: vec![a.clone(), b.clone()],
+        policy,
+        ..Default::default()
+    };
+    cfg.save(&tmp.0).unwrap();
+    assert_eq!(worker::Settings::read(&tmp.0).unwrap(), cfg);
+    let mut sources = BTreeMap::new();
+    for p in [&a, &b] {
+        let s = Arc::new(Shared::default());
+        *s.control.write().unwrap() = Arc::new(performance::Control::new(&cfg.policy, p));
+        sources.insert(p.clone(), s);
+    }
+    cfg.policy.locations.entry(a.clone()).or_default().rebuild += 1;
+    worker::sync(&tmp.0, &mut sources, &cfg, false);
+    assert!(sources[&a].rebuild.load(Relaxed));
+    assert!(!sources[&b].rebuild.load(Relaxed));
+    assert!(sources[&b].pause.load(Relaxed));
+    assert!(!sources[&a].pause.load(Relaxed));
+    assert_eq!(
+        serde_json::from_str::<worker::Settings>(
+            r#"{"roots":[],"enabled":false,"paused":false,"rebuild":0}"#
+        )
+        .unwrap()
+        .policy,
+        performance::Policy::default()
+    );
+}
+#[test]
+fn large_listing_prepared_order() {
+    let root = PathBuf::from(r"C:\Folder");
+    let rows: Vec<_> = (0..2000)
+        .rev()
+        .map(|i| {
+            let name = format!("Entry {i}");
+            model::FileRow {
+                path: root.join(&name),
+                lower: name.to_lowercase(),
+                name,
+                dir: i % 13 == 0,
+                len: i,
+                modified: i,
+                date: format!("{i}"),
+                kind: "TXT".into(),
+                availability: crate::cloud::State::Local,
+            }
+        })
+        .collect();
+    for sort in 0..4 {
+        let mut a = model::Tab::new(root.clone());
+        a.sort = sort;
+        a.reverse = true;
+        let mut b = model::Tab::new(root.clone());
+        b.sort = sort;
+        b.reverse = true;
+        a.arrive(root.clone(), model::Nav::Initial, rows.clone());
+        b.install_listing(
+            root.clone(),
+            model::Nav::Initial,
+            model::Listing::prepare(rows.clone(), (sort, true)),
+        );
+        assert_eq!(a.visible, b.visible);
+        b.query = "entry 123".into();
+        b.install_listing(
+            root.clone(),
+            model::Nav::Refresh,
+            model::Listing::prepare(rows.clone(), (sort, false)),
+        );
+        assert_eq!(b.visible.len(), 11);
+    }
+}
+
+#[test]
+fn separate_location_pause_resume_compact_and_exclusions() {
+    let tmp = Fixture::new();
+    let a = tmp.0.join("A");
+    let b = tmp.0.join("B");
+    fs::create_dir_all(a.join("target")).unwrap();
+    fs::create_dir(&b).unwrap();
+    fs::write(a.join("target").join("ignored.obj"), b"build").unwrap();
+    let mut cfg = worker::Settings {
+        enabled: true,
+        roots: vec![a.clone(), b.clone()],
+        ..Default::default()
+    };
+    let mut sources = BTreeMap::new();
+    worker::sync(&tmp.0, &mut sources, &cfg, false);
+    struct Guard(Vec<Arc<Shared>>);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            for s in &self.0 {
+                s.stop.store(true, Relaxed);
+            }
+        }
+    }
+    let _guard = Guard(sources.values().cloned().collect());
+    let first = sources[&a].clone();
+    let second = sources[&b].clone();
+    wait("warm", || {
+        first.activity.lock().unwrap().saved > 0 && second.activity.lock().unwrap().saved > 0
+    });
+    cfg.policy.locations.entry(a.clone()).or_default().paused = true;
+    worker::sync(&tmp.0, &mut sources, &cfg, false);
+    fs::write(a.join("later.txt"), b"a").unwrap();
+    fs::write(b.join("now.txt"), b"b").unwrap();
+    wait("unpaused location updates", || {
+        second.data.read().unwrap().count == 1
+    });
+    assert_eq!(first.data.read().unwrap().count, 2);
+    cfg.policy.locations.get_mut(&a).unwrap().paused = false;
+    cfg.policy.skip_build = true;
+    worker::sync(&tmp.0, &mut sources, &cfg, false);
+    wait("resume and exclude", || {
+        let db = first.data.read().unwrap();
+        db.count == 1 && results(&db, "later").len() == 1
+    });
+    let saves = first.activity.lock().unwrap().saved;
+    cfg.policy.locations.get_mut(&a).unwrap().compact += 1;
+    worker::sync(&tmp.0, &mut sources, &cfg, false);
+    wait("compact", || first.activity.lock().unwrap().saved > saves);
+    let warm = load(
+        &worker::cache(&tmp.0, &a),
+        std::slice::from_ref(&a),
+        &first.stop,
+    )
+    .unwrap();
+    assert_eq!(warm.count, 1);
+    for s in [&first, &second] {
+        s.stop.store(true, Relaxed);
+    }
+    wait("workers exit", || {
+        Arc::strong_count(&first) <= 3 && Arc::strong_count(&second) <= 3
+    });
+}
+
+#[test]
+fn burst_writes_queue_once_and_wake_again_after_drain() {
+    let pending = Pending::default();
+    let (tx, rx) = mpsc::sync_channel(1);
+    for _ in 0..20000 {
+        assert!(pending.mark(Path::new(r"D:\Downloads"), &tx));
+    }
+    assert!(pending.mark(Path::new(r"D:\Music"), &tx));
+    assert_eq!(rx.try_iter().count(), 1);
+    assert_eq!(pending.0.lock().unwrap().drain().count(), 2);
+    assert!(pending.mark(Path::new(r"D:\Downloads"), &tx));
+    assert!(rx.try_recv().is_ok());
+}
+
+#[test]
+fn subtree_removal_preserves_siblings_and_usage() {
+    let mut db = Db::default();
+    for path in [
+        r"D:\",
+        r"D:\Art",
+        r"D:\Art\Sub",
+        r"D:\Art\Sub\Deep",
+        r"D:\Art-2",
+        r"D:\Artist",
+        r"D:\Art.x",
+    ] {
+        let p = PathBuf::from(path);
+        let mut d = Directory::new(&p, "fx.txt\n".into(), 1);
+        d.sizes.add("x.txt", 10);
+        db.put(p, d);
+    }
+    let mut changes = HashSet::new();
+    db.remove_tree(r"D:\Art".into(), &mut changes);
+    assert_eq!(changes.len(), 3);
+    assert_eq!(db.count, 4);
+    assert_eq!(db.folders.get(r"d:\"), Some(40));
+    assert_eq!(db.folders.get(r"d:\art"), None);
+    assert_eq!(db.folders.get(r"d:\art-2"), Some(10));
+}
+
+#[test]
+#[ignore = "opt-in incremental deletion timing"]
+fn subtree_timing() {
+    let mut db = Db::default();
+    for i in 0..100_000 {
+        put(&mut db, &format!(r"D:\Folder{i}"), "ffile\n");
+    }
+    for fast in [false, true] {
+        let mut changes = HashSet::new();
+        let start = Instant::now();
+        for i in 0..20 {
+            let path = PathBuf::from(format!(r"D:\Folder{i}"));
+            if fast {
+                db.remove_tree(path, &mut changes)
+            } else {
+                db.retain(|p, _| !p.starts_with(&path), &mut changes)
+            }
+        }
+        eprintln!(
+            "20 deletions, 100k directories, range={fast} {:?}",
+            start.elapsed()
+        );
+        assert_eq!(changes.len(), 20);
+        for p in changes {
+            put(&mut db, p.to_str().unwrap(), "ffile\n");
+        }
+    }
+}
+
+#[test]
+fn allocated_usage_survives_cache_and_handles_legacy_reports() {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::{
+        Foundation::HANDLE,
+        System::{Ioctl::FSCTL_SET_SPARSE, IO::DeviceIoControl},
+    };
+    let temp = Fixture::new();
+    let root = temp.0.join("sparse");
+    fs::create_dir(&root).unwrap();
+    let file = fs::File::create(root.join("holes.bin")).unwrap();
+    let mut n = 0;
+    let sparse = unsafe {
+        DeviceIoControl(
+            HANDLE(file.as_raw_handle()),
+            FSCTL_SET_SPARSE,
+            None,
+            0,
+            None,
+            0,
+            Some(&mut n),
+            None,
+        )
+    }
+    .is_ok();
+    file.set_len(1024 * 1024).unwrap();
+    drop(file);
+    let s = Arc::new(Shared::default());
+    let (dir, _, _) = read(&root, 1, &s.stop).unwrap();
+    let physical = dir.sizes.allocated.unwrap();
+    if sparse {
+        assert!(physical < 1024 * 1024)
+    }
+    s.data.write().unwrap().put(root.clone(), dir);
+    let cache = temp.0.join("usage.names");
+    save(&cache, &s).unwrap();
+    *s.data.write().unwrap() = load(&cache, std::slice::from_ref(&root), &s.stop).unwrap();
+    let sources = BTreeMap::from([(root.clone(), s.clone())]);
+    let report = || usage::summary(root.ancestors().last().unwrap(), &sources, false).unwrap();
+    let out = report();
+    assert_eq!(out.bytes, 1024 * 1024);
+    assert_eq!(out.allocated, Some(physical));
+    let mut old = serde_json::to_value(&out).unwrap();
+    old.as_object_mut().unwrap().remove("allocated");
+    assert!(serde_json::from_value::<Usage>(old)
+        .unwrap()
+        .allocated
+        .is_none());
+    let mut legacy = Directory::new(&root, "flegacy\n".into(), 1);
+    legacy.sizes = serde_json::from_str(r#"{"files":1,"bytes":[0,0,0,0,0,0,10]}"#).unwrap();
+    s.data.write().unwrap().put(root.clone(), legacy);
+    assert!(report().allocated.is_none());
+    s.data.write().unwrap().remove(&root);
+    assert_eq!(report().allocated, Some(0));
 }

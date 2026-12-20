@@ -236,7 +236,8 @@ fn review(folder: &Path, rows: &[Row]) -> Review {
 }
 
 fn rename(handle: &File, to: &Path) -> Result<(), String> {
-    let name: Vec<u16> = to.as_os_str().encode_wide().collect();
+    let mut name = crate::transfer::file_path(to);
+    name.pop();
     if name.len() > 32766 {
         return Err("Target path is too long.".into());
     }
@@ -462,14 +463,14 @@ impl App {
                 });
             } else if batch.loading.is_some() {
                 ui.horizontal(|ui| {
-                    ui.spinner();
+                    crate::progress::busy(ui);
                     ui.label("Verifying the selected files…");
                 });
             } else if batch.rows.is_empty() {
                 ui.colored_label(ui.visuals().error_fg_color, &batch.message);
             } else if batch.checking.is_some() {
                 ui.horizontal(|ui| {
-                    ui.spinner();
+                    crate::progress::busy(ui);
                     ui.label("Checking names and source files…");
                 });
             } else {
@@ -584,8 +585,17 @@ impl App {
                 let folder = batch.folder.clone();
                 *batch = Batch::default();
                 self.busy = true;
+                let tx = self.tx.clone();
                 send(self.tx.clone(), ctx.clone(), move || {
-                    Msg::Done(apply(&folder, &plan), vec![folder])
+                    let result = apply(&folder, &plan);
+                    if result.is_ok() {
+                        let _ = tx.send(Msg::Relocated(
+                            plan.iter()
+                                .map(|r| (r.row.path.clone(), folder.join(&r.row.name)))
+                                .collect(),
+                        ));
+                    }
+                    Msg::Done(result, vec![folder])
                 });
             }
         }

@@ -70,7 +70,7 @@ pub(crate) fn category(path: &Path) -> &'static str {
         "mp3" | "flac" | "aac" | "ogg" | "opus" | "wav" | "m4a" | "wma" => "Audio",
         "txt" | "md" | "pdf" | "docx" | "doc" | "odt" | "rtf" | "xlsx" | "xls" | "ods" | "csv"
         | "pptx" | "ppt" | "odp" => "Documents",
-        "zip" | "7z" | "rar" | "tar" | "gz" | "xz" | "bz2" | "zst" | "iso" => "Archives",
+        "zip" | "7z" | "rar" | "tar" | "tgz" | "gz" | "xz" | "bz2" | "zst" | "iso" => "Archives",
         "rs" | "toml" | "html" | "xml" | "css" | "js" | "ts" | "tsx" | "jsx" | "py" | "java"
         | "json" | "cpp" | "h" | "c" | "cs" | "go" | "ps1" | "sql" | "rb" => "Code",
         _ => "Other",
@@ -99,6 +99,25 @@ fn identify(file: &File, m: &Metadata) -> io::Result<Identity> {
     ))
 }
 
+// Compressed and sparse files require FileCompressionInfo, even when a
+// provider returns an ordinary allocation in its directory records.
+pub(crate) fn indexed_allocation(
+    path: &Path,
+    name: &str,
+    attr: u32,
+    cached: Option<u64>,
+) -> Option<u64> {
+    if attr & FILE_ATTRIBUTE_OFFLINE.0 != 0 {
+        return None;
+    }
+    if attr & (FILE_ATTRIBUTE_COMPRESSED.0 | FILE_ATTRIBUTE_SPARSE_FILE.0) == 0 && cached.is_some()
+    {
+        return cached;
+    }
+    open(&path.join(name), false)
+        .and_then(|(file, m)| allocation(&file, &m))
+        .ok()
+}
 fn allocation(file: &File, m: &Metadata) -> io::Result<u64> {
     // NTFS compression and sparse holes can change physical usage.
     let size = if m.file_attributes() & (FILE_ATTRIBUTE_COMPRESSED.0 | FILE_ATTRIBUTE_SPARSE_FILE.0)
@@ -240,6 +259,7 @@ fn visit(
 
 #[path = "directory.rs"]
 mod directory;
+pub(crate) use directory::index_entries;
 pub(super) fn scan_live(
     path: &Path,
     cancel: &AtomicBool,

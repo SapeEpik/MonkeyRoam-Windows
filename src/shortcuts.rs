@@ -296,7 +296,10 @@ mod tests {
         assert_eq!(hits("alt+←"), 1);
         assert_eq!(hits("ctrl+enter"), 2);
         assert_eq!(hits("no matches here"), 0);
-        assert_eq!(hits(""), 42);
+        assert_eq!(hits("Shift+Escape"), 1);
+        assert_eq!(hits("Reopen closed tab"), 1);
+        assert_eq!(hits(""), 50);
+        assert_eq!(hits("background tab"), 1);
     }
     #[test]
     fn responsive_shortcuts_and_empty_state() {

@@ -331,7 +331,7 @@ impl Player {
         }
         if !ready {
             ui.horizontal(|ui| {
-                ui.spinner();
+                crate::progress::busy(ui);
                 ui.weak("Opening media…");
             });
             ui.ctx().request_repaint_after(Duration::from_millis(55));
@@ -443,8 +443,33 @@ impl Player {
     }
 }
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    pub(crate) fn verify_device_video(path: &Path) {
+        let mut p = Player::start(path.to_owned(), 0.);
+        let s = p.shared.clone();
+        wait(&s, |d| {
+            d.duration > 0.6 && d.can_seek && d.actual_volume == 0.
+        });
+        s.lock().unwrap().play = true;
+        wait(&s, |d| d.position > 0.11 && d.frame.is_some());
+        let first = s.lock().unwrap().frame.take().unwrap();
+        wait(&s, |d| {
+            d.position > 0.33 && d.frame.as_ref().is_some_and(|im| im.pixels != first.pixels)
+        });
+        s.lock().unwrap().play = false;
+        thread::sleep(Duration::from_millis(150));
+        let stopped = s.lock().unwrap().position;
+        thread::sleep(Duration::from_millis(170));
+        assert!((s.lock().unwrap().position - stopped).abs() < 0.08);
+        let target = s.lock().unwrap().duration * 0.55;
+        s.lock().unwrap().seek = Some(target);
+        wait(&s, |d| (d.position - target).abs() < 0.25);
+        let h = p.handle.take().unwrap();
+        drop(p);
+        h.join().unwrap();
+        println!("Native player decoded moving frames, paused and sought with volume zero.");
+    }
     #[test]
     fn controls_and_selection_cleanup() {
         use egui::{vec2, Event, PointerButton, Pos2, Rect, Shape};

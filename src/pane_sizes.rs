@@ -10,7 +10,8 @@ const MIN_PREVIEW: f32 = 190.;
 impl App {
     pub(crate) fn preview_visible(&self) -> bool {
         self.preview
-            && (self.preview_home
+            && (self.devices.active()
+                || self.preview_home
                 || self.panes.len() > 1
                 || !self.tabs[self.panes[self.active]].home())
     }

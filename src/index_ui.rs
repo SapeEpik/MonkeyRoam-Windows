@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     search::Kind,
-    view::{accent, ink, muted, symbol},
+    view::{accent, explorer, ink, muted, symbol},
     App,
 };
 use egui::{vec2, Context, Key, RichText, Ui};
@@ -161,7 +161,7 @@ impl Finder {
         self.startup = self.demo || startup::enabled();
         self.initial_startup = self.startup;
         self.draft = self.settings.clone();
-        if !self.demo && !worker::base().join("settings.json").exists() {
+        if !self.demo && self.draft.roots.is_empty() {
             self.draft.roots = self
                 .available
                 .iter()
@@ -289,8 +289,12 @@ impl Finder {
     fn locations(&mut self, ui: &mut Ui, here: Option<&Path>) -> bool {
         ui.heading("Index locations");
         ui.add_space(5.);
-        ui.checkbox(&mut self.startup, "Start the indexer with Windows");
-        ui.weak("Indexing continues after Orbit closes. Right-click the tray icon for controls.");
+        if !crate::STORE_BUILD {
+            ui.checkbox(&mut self.startup, "Start the indexer with Windows");
+        }
+        ui.weak(
+            "Indexing continues after the window closes. Right-click the tray icon for controls.",
+        );
         ui.weak("Select a whole drive or add specific folders. Network locations use your Windows account.");
         ui.add_space(8.);
         let height = (ui.ctx().screen_rect().height() - 330.).clamp(110., 390.);
@@ -397,6 +401,7 @@ impl Finder {
                         }
                     }
                     let mut cfg = self.draft.clone();
+                    cfg.policy.locations.retain(|p, _| cfg.roots.contains(p));
                     cfg.enabled = !cfg.roots.is_empty();
                     cfg.paused = false;
                     self.apply(cfg);
@@ -412,24 +417,44 @@ impl Finder {
     }
     pub fn bar(ui: &mut Ui, width: f32) -> bool {
         let (r, b) = ui.allocate_exact_size(vec2(width, 34.), egui::Sense::click());
-        ui.painter().rect_filled(
-            r,
-            9.,
-            crate::view::horizon::chrome(if b.hovered() { 240 } else { 184 }),
-        );
-        ui.painter().rect_stroke(
-            r,
-            9.,
-            egui::Stroke::new(
-                1_f32,
-                if b.hovered() {
+        if explorer::glass_enabled() {
+            ui.painter().add(explorer::bar_surface(
+                ui,
+                r,
+                9.,
+                Some(if b.hovered() {
                     accent()
                 } else {
-                    egui::Color32::from_white_alpha(6)
-                },
-            ),
-            egui::StrokeKind::Inside,
-        );
+                    explorer::BAR_EDGE
+                }),
+            ));
+        } else {
+            ui.painter().rect_filled(
+                r,
+                9.,
+                crate::view::horizon::chrome(if b.hovered() { 240 } else { 184 }),
+            );
+            ui.painter().rect_stroke(
+                r,
+                9.,
+                egui::Stroke::new(
+                    1_f32,
+                    if b.hovered() {
+                        accent()
+                    } else {
+                        egui::Color32::from_white_alpha(6)
+                    },
+                ),
+                egui::StrokeKind::Inside,
+            );
+        }
+        if crate::view::monkey_home() {
+            ui.painter().rect_filled(
+                egui::Rect::from_min_size(r.left_top() + vec2(1., 4.), vec2(3., r.height() - 8.)),
+                2.,
+                egui::Color32::from_rgb(148, 215, 255),
+            );
+        }
         symbol(
             ui,
             r.left_center() + vec2(18., 0.),
@@ -443,7 +468,7 @@ impl Finder {
             if width > 295. {
                 "Search files and folders"
             } else {
-                "Search Orbit"
+                "Search files"
             },
             egui::FontId::proportional(14.),
             muted(),
@@ -457,7 +482,14 @@ impl Finder {
                 muted(),
             );
         }
-        b.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Search Orbit"));
+        crate::view::explorer::ring_with_radius(
+            ui,
+            b.id,
+            r,
+            b.has_focus() || b.is_pointer_button_down_on() || b.clicked(),
+            9.,
+        );
+        b.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Search files"));
         b.on_hover_cursor(egui::CursorIcon::Text)
             .on_hover_text("Search indexed files and folders · Ctrl+P")
             .clicked()
@@ -533,7 +565,7 @@ impl Finder {
             } else {
                 egui::Color32::from_rgb(18, 37, 62)
             })
-            .corner_radius(15)
+            .corner_radius(if self.managing { 15 } else { 18 })
             .inner_margin(16);
         let id = egui::Id::new("orbit-index");
         let area = egui::Area::new(id)
@@ -546,11 +578,16 @@ impl Finder {
         let modal = egui::Modal::new(id).area(area).frame(frame);
         let response=modal.show(ctx,|ui|{
             ui.set_width(width);if self.managing{close=self.locations(ui,here);return}
+            // Frost the expanded search once, beneath the input and results.
+            crate::view::floating::mark(ui);
             ui.horizontal(|ui|{
                 let (r,_)=ui.allocate_exact_size(vec2(24.,36.),egui::Sense::hover());
                 symbol(ui,r.center(),"\u{e721}",20.,accent());
-                let field=ui.add_sized([width-140.,38.],egui::TextEdit::singleline(&mut self.filter.text).font(egui::FontId::proportional(17.)).hint_text("Search names, drives and folders").margin(vec2(10.,7.)));
+                let mut editor=egui::TextEdit::singleline(&mut self.filter.text);
+                if explorer::glass_enabled(){editor=editor.background_color(egui::Color32::from_rgba_unmultiplied(10,20,40,130));}
+                let field=ui.add_sized([width-140.,38.],editor.font(egui::FontId::proportional(17.)).hint_text("Search names, drives and folders").margin(vec2(10.,7.)));
                 if self.focus{field.request_focus();self.focus=false;}
+                crate::view::explorer::edit_ring(ui,&field,vec2(10.,7.));
                 if ui.button("Clear").clicked(){self.filter=Filter::default();self.focus=true;}
                 if ui.button("×").on_hover_text("Close · Esc").clicked(){close=true;}
             });
@@ -589,7 +626,6 @@ impl Finder {
             let count=self.count;
             ui.horizontal(|ui|{
                 let label=if paused{"Paused"}else if status.scanning{"Indexing"}else{"Indexed"};
-                if status.scanning&&!paused{ui.spinner();}
                 ui.label(RichText::new(format!("{label}  {count} items")).color(accent()).strong());
                 if status.skipped>0{ui.weak(format!("{} skipped",status.skipped));}
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
@@ -599,7 +635,10 @@ impl Finder {
             });
             if !self.error.is_empty(){ui.colored_label(accent(),&self.error);}
 if !self.unavailable.is_empty(){ui.weak(format!("{} unavailable · retrying",self.unavailable.len())).on_hover_text(self.unavailable.iter().map(|p|p.display().to_string()).collect::<Vec<_>>().join("\n"));}
-if !status.warning.is_empty(){ui.weak(status.warning);}
+            if status.scanning {
+                crate::progress::bar(ui, if paused {"Paused"} else {"Indexing"}, 0, 0, !paused);
+            }
+            if !status.warning.is_empty(){ui.weak(status.warning);}
             if status.unwatched>0{ui.weak(format!("{} drive(s) require periodic refresh",status.unwatched));}
             if self.filter==Filter::default(){
                 ui.add_space(12.);
@@ -620,6 +659,7 @@ if !status.warning.is_empty(){ui.weak(status.warning);}
             let mut list=egui::ScrollArea::vertical().min_scrolled_height(height).max_height(height).auto_shrink([false,true]);
             ui.spacing_mut().item_spacing.y=2.;
             if std::mem::take(&mut self.scroll){list=list.vertical_scroll_offset((self.selected as f32*54.-height*0.45).max(0.));}
+            let terms=query::highlight_terms(&self.filter);
             list.show_rows(ui,52.,n,|ui,range|for j in range{
                 let h=&self.hits[j];
                 let (r,b)=ui.allocate_exact_size(vec2(width-14.,52.),egui::Sense::click());
@@ -632,7 +672,10 @@ if !status.warning.is_empty(){ui.weak(status.warning);}
                     else{("\u{e8a5}",ink())};
                 symbol(ui,r.left_center()+vec2(19.,0.),glyph,21.,tint);
                 let painter=ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
-                painter.text(r.left_top()+vec2(40.,6.),egui::Align2::LEFT_TOP,model::label(&h.path),egui::FontId::proportional(15.),ink());
+                let name=model::label(&h.path);
+                b.widget_info(||egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel,true,j==self.selected,h.path.display().to_string()));
+                let job=crate::matches::job(&name,&terms,egui::FontId::proportional(15.),ink());
+                painter.galley(r.left_top()+vec2(40.,6.),ui.fonts(|f| f.layout_job(job)),ink());
                 painter.text(r.left_top()+vec2(40.,28.),egui::Align2::LEFT_TOP,h.path.parent().unwrap_or(&h.path).display().to_string(),egui::FontId::proportional(13.),muted());
                 let b=if h.path.as_os_str().len()>85{b.on_hover_text(h.path.display().to_string())}else{b};
                 if b.clicked(){open=Some((h.clone(),ctx.input(|i|i.modifiers.ctrl)));}

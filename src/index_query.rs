@@ -119,6 +119,11 @@ impl Query {
         q
     }
 }
+pub(crate) fn highlight_terms(filter: &Filter) -> Vec<String> {
+    let mut q = Query::parse(filter);
+    q.terms.extend(q.ext.into_iter().map(|s| format!(".{s}")));
+    q.terms
+}
 pub(super) fn find(db: &Db, filter: &Filter, cancel: impl Fn() -> bool) -> Vec<Hit> {
     let q = Query::parse(filter);
     let scope = filter
@@ -184,7 +189,7 @@ pub(super) fn find(db: &Db, filter: &Filter, cancel: impl Fn() -> bool) -> Vec<H
                     let line = folded[start..end].trim_end_matches('\r');
                     if !line.is_empty() && matches(line) {
                         hits.push(Hit {
-                            path: parent.join(&d.names[start + 1..start + line.len()]),
+                            path: parent.join(d.original(start + 1, start + line.len()).as_ref()),
                             dir: line.starts_with('d'),
                         });
                         if hits.len() == LIMIT {
@@ -211,8 +216,9 @@ pub(super) fn find(db: &Db, filter: &Filter, cancel: impl Fn() -> bool) -> Vec<H
                 continue;
             }
             let dir = line.starts_with('d');
+            let offset = raw.as_ptr() as usize - d.names.as_ptr() as usize;
             hits.push(Hit {
-                path: parent.join(&raw[1..]),
+                path: parent.join(d.original(offset + 1, offset + raw.len()).as_ref()),
                 dir,
             });
             if hits.len() == LIMIT {

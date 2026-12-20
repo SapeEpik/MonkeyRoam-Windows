@@ -169,6 +169,13 @@ fn load_bounded(
         ));
     }
     let video = media::video(ext);
+    if !needs_consent(metadata.file_attributes(), allow)
+        && matches!(ext, "heic" | "heif" | "avif" | "tif" | "tiff" | "dng")
+    {
+        return desktop::video_frame(path, if thumb { 192 } else { 1536 })
+            .map(Preview::Image)
+            .ok_or_else(|| "Windows could not decode this picture.".into());
+    }
     let picture = matches!(ext, "png" | "jpeg" | "jpg" | "bmp" | "gif" | "ico" | "webp");
     let limit = if thumb {
         if !picture {
@@ -262,7 +269,11 @@ fn load_bounded(
             .reserve(decoder.total_bytes())
             .map_err(|e| e.to_string())?;
         decoder.set_limits(limits).map_err(|e| e.to_string())?;
-        let img = image::DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
+        let orientation = decoder.orientation().ok();
+        let mut img = image::DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
+        if let Some(o) = orientation {
+            img.apply_orientation(o)
+        }
         let edge = if thumb { 192 } else { 2048 };
         let pic = if w.max(h) > edge {
             img.thumbnail(edge, edge)
@@ -320,6 +331,21 @@ fn load_bounded(
         out.push('…')
     }
     Ok(Preview::Text(out))
+}
+
+fn gesture_scale(current: f32, delta: f32) -> f32 {
+    if !delta.is_finite() || delta <= 0. {
+        return current;
+    }
+    (current * delta).clamp(0.001, 16.)
+}
+
+#[test]
+fn pinch_is_continuous_bounded_and_reversible() {
+    assert_eq!(gesture_scale(0.5, 1.25), 0.625);
+    assert_eq!(gesture_scale(0.625, 0.8), 0.5);
+    assert_eq!(gesture_scale(12., 2.), 16.);
+    assert_eq!(gesture_scale(0.5, f32::NAN), 0.5);
 }
 
 fn image_layout(
@@ -403,8 +429,19 @@ impl App {
             .map(|_| Instant::now() + Duration::from_millis(delay));
     }
     pub(super) fn sync_preview(&mut self, ctx: &Context) {
+        self.sync_device_read(ctx);
         let t = &self.tabs[self.panes[self.active]];
-        let next = if (self.preview || self.look.open) && t.selected.len() == 1 && !t.unavailable {
+        let next = if self.archive.active() {
+            self.archive
+                .preview_path()
+                .filter(|_| self.preview)
+                .map(|p| (p, 0))
+        } else if self.devices.active() {
+            self.devices
+                .ready_path()
+                .filter(|_| self.preview || self.look.open)
+                .map(|p| (p, self.devices.file_tab().revision))
+        } else if (self.preview || self.look.open) && t.selected.len() == 1 && !t.unavailable {
             let path = &t.rows[*t.selected.first().unwrap()].path;
             Some((path, t.revision))
         } else {
@@ -438,7 +475,10 @@ impl App {
             self.look.page,
             std::mem::take(&mut self.look.consent),
         );
+        let lease = self.devices.preview_lease();
+        let archive_lease = self.archive.lease();
         send(self.tx.clone(), ctx.clone(), move || {
+            let _lease = (lease, archive_lease);
             let mut info = Info::default();
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 load_bounded(&path, page, allow, false, &mut info)
@@ -504,6 +544,31 @@ impl App {
         self.look.texture = Some(ctx.load_texture("Orbit preview", image, Default::default()));
     }
     pub(super) fn preview_body(&mut self, ui: &mut Ui) {
+        if self.archive.active() {
+            if let Some(path) = self.archive.preview_path() {
+                ui.add(egui::Label::new(RichText::new(label(path)).strong().size(17.)).truncate());
+                ui.separator();
+                if self.viewed.as_ref().is_some_and(|(p, _)| p == path) {
+                    self.preview_content(ui, false);
+                }
+            } else {
+                ui.weak("Select an archive file to preview it.");
+            }
+            return;
+        }
+        if self.devices.active() && self.viewed.is_none() {
+            let tab = self.devices.file_tab();
+            if tab.selected.len() == 1 {
+                let r = &tab.rows[*tab.selected.first().unwrap()];
+                ui.add(egui::Label::new(RichText::new(&r.name).strong().size(17.)).truncate());
+                if r.dir {
+                    ui.weak("Folder");
+                } else {
+                    self.devices.device_preview_status(ui)
+                }
+                return;
+            }
+        }
         let Some((path, _)) = &self.viewed else {
             ui.add_space(28.);
             ui.vertical_centered(|ui| {
@@ -517,7 +582,11 @@ impl App {
             return;
         };
         ui.add(egui::Label::new(RichText::new(label(path)).strong().size(17.)).truncate())
-            .on_hover_text(path.display().to_string());
+            .on_hover_text(if self.devices.active() {
+                self.devices.location()
+            } else {
+                path.display().to_string()
+            });
         egui::CollapsingHeader::new("Info")
             .default_open(true)
             .show(ui, |ui| {
@@ -531,12 +600,17 @@ impl App {
         let Some((path, _)) = &self.viewed else {
             return;
         };
-        let tab = &self.tabs[self.panes[self.active]];
+        let portable = self.devices.active();
+        let tab = if portable {
+            self.devices.file_tab()
+        } else {
+            &self.tabs[self.panes[self.active]]
+        };
         if let Some(row) = tab
             .selected
             .first()
             .and_then(|i| tab.rows.get(*i))
-            .filter(|r| &r.path == path)
+            .filter(|r| portable || &r.path == path)
         {
             let info = &self.look.info;
             egui::ScrollArea::vertical()
@@ -575,22 +649,43 @@ impl App {
                         ui,
                         "\u{e787}",
                         "Date created",
-                        info.created.as_deref().unwrap_or("—"),
+                        if portable {
+                            "—"
+                        } else {
+                            info.created.as_deref().unwrap_or("—")
+                        },
                     );
                     info_row(
                         ui,
                         "\u{e787}",
                         "Date modified",
-                        info.modified.as_deref().unwrap_or(&row.date),
+                        if portable {
+                            &row.date
+                        } else {
+                            info.modified.as_deref().unwrap_or(&row.date)
+                        },
                     );
                     if let Some(p) = path.parent() {
-                        info_row(ui, "\u{e8b7}", "Location", &p.display().to_string());
+                        info_row(
+                            ui,
+                            "\u{e8b7}",
+                            "Location",
+                            &if portable {
+                                self.devices.location()
+                            } else {
+                                p.display().to_string()
+                            },
+                        );
                     }
                 });
         }
     }
     fn preview_content(&mut self, ui: &mut Ui, quick: bool) {
         if self.viewed.is_none() {
+            if self.devices.active() && self.devices.file_tab().selected.len() == 1 {
+                self.devices.device_preview_status(ui);
+                return;
+            }
             ui.centered_and_justified(|ui| ui.weak("Select a file"));
             return;
         }
@@ -693,23 +788,50 @@ impl App {
                 controls(ui);
             }
             let available = ui.available_size();
+            let area = ui.available_rect_before_wrap().intersect(ui.clip_rect());
+            let mut scroll = egui::ScrollArea::both().id_salt((self.stamp, quick));
+            let (delta, focus) = ui.input(|i| {
+                (
+                    i.zoom_delta(),
+                    i.multi_touch()
+                        .map(|m| m.center_pos)
+                        .or_else(|| i.pointer.hover_pos()),
+                )
+            });
+            if let Some(pos) = focus.filter(|p| {
+                delta != 1. && area.contains(*p) && ui.ctx().layer_id_at(*p) == Some(ui.layer_id())
+            }) {
+                let (old, origin) = image_layout(size, available, self.look.zoom, quick);
+                let current = old.x / size.x;
+                let next = gesture_scale(current, delta);
+                self.look.zoom = Some(next);
+                let (_, new_origin) = image_layout(size, available, self.look.zoom, quick);
+                let anchor = pos - area.min;
+                let previous = egui::scroll_area::State::load(
+                    ui.ctx(),
+                    ui.make_persistent_id(egui::Id::new((self.stamp, quick))),
+                )
+                .unwrap_or_default()
+                .offset;
+                scroll = scroll.scroll_offset(
+                    ((previous + anchor - origin) * (next / current) + new_origin - anchor)
+                        .max(egui::Vec2::ZERO),
+                );
+                ui.ctx().request_repaint();
+            }
             let (desired, offset) = image_layout(size, available, self.look.zoom, quick);
-            egui::ScrollArea::both()
-                .id_salt((self.stamp, quick))
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    let (_, rect) = ui.allocate_space(desired + offset);
-                    ui.put(
-                        egui::Rect::from_min_size(rect.min + offset, desired),
-                        egui::Image::new(texture)
-                            .fit_to_exact_size(desired)
-                            .corner_radius(10),
-                    );
-                    if let Some(Preview::Media(m) | Preview::Music(_, Some(m))) = &self.look.content
-                    {
-                        media::show(ui, m)
-                    }
-                });
+            scroll.auto_shrink([false, false]).show(ui, |ui| {
+                let (_, rect) = ui.allocate_space(desired + offset);
+                ui.put(
+                    egui::Rect::from_min_size(rect.min + offset, desired),
+                    egui::Image::new(texture)
+                        .fit_to_exact_size(desired)
+                        .corner_radius(10),
+                );
+                if let Some(Preview::Media(m) | Preview::Music(_, Some(m))) = &self.look.content {
+                    media::show(ui, m)
+                }
+            });
         } else if self.look.failed {
             ui.label(&self.text);
             if ui.button("Retry").clicked() {
@@ -737,7 +859,7 @@ impl App {
                 });
         } else {
             ui.horizontal(|ui| {
-                ui.spinner();
+                crate::progress::busy(ui);
                 ui.weak(if self.look.running >= 2 && self.look.pending.is_some() {
                     "Waiting for previous reads to finish…"
                 } else {
@@ -751,7 +873,16 @@ impl App {
         let (name, path) = self
             .viewed
             .as_ref()
-            .map(|(p, _)| (label(p), p.display().to_string()))
+            .map(|(p, _)| {
+                (
+                    label(p),
+                    if self.devices.active() {
+                        self.devices.location()
+                    } else {
+                        p.display().to_string()
+                    },
+                )
+            })
             .unwrap_or_else(|| ("Quick Look".into(), String::new()));
         let bg = view::color(C::from_rgb(15, 23, 39), C::from_rgb(23, 24, 29));
         ui.painter().rect_filled(ui.max_rect(), 0., bg);
@@ -804,7 +935,11 @@ impl App {
         close
     }
     fn quick_arrows(&mut self, ctx: &Context) {
-        let t = &mut self.tabs[self.panes[self.active]];
+        let t = if self.devices.active() {
+            self.devices.file_tab_mut()
+        } else {
+            &mut self.tabs[self.panes[self.active]]
+        };
         if !self.look.open
             || t.home()
             || t.pending.is_some()
@@ -865,7 +1000,7 @@ impl App {
         ctx.show_viewport_immediate(
             egui::ViewportId::from_hash_of("orbit-quick-look"),
             egui::ViewportBuilder::default()
-                .with_title("Orbit · Quick Look")
+                .with_title("MonkeyRoam · Quick Look")
                 .with_decorations(false)
                 .with_inner_size([960., 680.])
                 .with_min_inner_size([360., 270.]),
@@ -1192,5 +1327,51 @@ mod tests {
         for entry in fs::read_dir(&temp.0).unwrap() {
             exclusive(&entry.unwrap().path());
         }
+    }
+}
+
+#[test]
+fn preview_zoom_event_stays_inside_preview() {
+    for quick in [false, true] {
+        let ctx = Context::default();
+        view::theme(&ctx);
+        let mut a = App::start(&ctx, vec![HOME.into()], true);
+        a.viewed = Some(("sample.png".into(), 0));
+        a.look.texture = Some(ctx.load_texture(
+            "test image",
+            egui::ColorImage::new([400, 200], egui::Color32::WHITE),
+            Default::default(),
+        ));
+        let mut draw = |events: Vec<Event>| {
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(800., 620.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| a.preview_content(ui, quick));
+                },
+            );
+            a.look.zoom
+        };
+        draw(vec![]);
+        assert_eq!(
+            draw(vec![
+                Event::PointerMoved(egui::pos2(150., 210.)),
+                Event::Zoom(1.25)
+            ]),
+            Some(1.25)
+        );
+        assert_eq!(
+            draw(vec![
+                Event::PointerMoved(egui::pos2(990., 910.)),
+                Event::Zoom(2.)
+            ]),
+            Some(1.25)
+        );
     }
 }

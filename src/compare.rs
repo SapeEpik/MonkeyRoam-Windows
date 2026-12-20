@@ -320,6 +320,14 @@ impl Compare {
     pub(super) fn synced(&self) -> bool {
         self.link.is_some()
     }
+    pub(super) fn remap_link(&mut self, panes: &[usize]) {
+        if let (Some(link), [a, b]) = (&mut self.link, panes) {
+            if let Some((i, _, _)) = &mut link.mirror {
+                *i = if *i == link.tabs[0] { *a } else { *b };
+            }
+            link.tabs = [*a, *b];
+        }
+    }
     pub(super) fn unlink(&mut self) {
         self.link = None;
     }
@@ -519,13 +527,19 @@ impl App {
         peer.scan = None;
         link.mirror = Some((j, target.clone(), id));
         let source = p.to_owned();
+        let sort = (peer.sort, peer.reverse);
         send(self.tx.clone(), ctx.clone(), move || {
             let rows = ordinary_folder(&source)
                 .and_then(|_| ordinary_folder(&target))
                 .and_then(|_| model::list(&target))
                 .map_err(|e| format!("Panes unlinked. {e}"));
             drop(slot);
-            Msg::Listed(id, target, peer_nav, rows)
+            Msg::Listed(
+                id,
+                target,
+                peer_nav,
+                rows.map(|r| crate::model::Listing::prepare(r, sort)),
+            )
         });
     }
     pub(super) fn compare_ui(&mut self, ctx: &Context) {
@@ -554,7 +568,7 @@ impl App {
             ui.checkbox(&mut cmp.show_all,"Show matches");
             let mut refresh=false;
             if cmp.running.is_some(){
-                ui.spinner();
+                crate::progress::busy(ui);
                 if ui.button("Cancel").clicked(){cmp.running=None;cmp.status="Cancelled".into();}
             }else{refresh=ui.button("Compare again").clicked();}
             if changed||refresh{cmp.start(ctx);}

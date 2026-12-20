@@ -22,7 +22,7 @@ impl View {
 
     fn valid(&self) -> bool {
         self.layout < 5
-            && self.sort < 4
+            && self.sort < 7
             && (80.0..=180.0).contains(&self.tile_size)
             && self.path.to_str().is_some()
             && crate::drive_menu::folder_location(&self.path)
@@ -145,7 +145,7 @@ mod tests {
         let mut entries = vec![valid.clone(), serde_json::Value::Null];
         for (field, value) in [
             ("layout", serde_json::json!(5)),
-            ("sort", serde_json::json!(4)),
+            ("sort", serde_json::json!(7)),
             ("tile_size", serde_json::json!(500)),
             ("path", serde_json::json!("relative")),
         ] {

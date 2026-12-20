@@ -37,17 +37,30 @@ pub(crate) fn render(data: &[u8], page: u32) -> Result<(ColorImage, u32), String
 fn render_page(data: &[u8], page: u32) -> Result<(ColorImage, u32), Box<dyn std::error::Error>> {
     unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
     let _apartment = Apartment;
+    let doc = load(data)?;
+    raster(&doc, page, MAX_EDGE)
+}
+
+pub(crate) fn load(data: &[u8]) -> windows::core::Result<PdfDocument> {
     let input = InMemoryRandomAccessStream::new()?;
     {
         let writer = DataWriter::CreateDataWriter(&input.GetOutputStreamAt(0)?)?;
         writer.WriteBytes(data)?;
         if writer.StoreAsync()?.get()? as usize != data.len() || !writer.FlushAsync()?.get()? {
-            return Err("Incomplete in-memory PDF stream.".into());
+            return Err(windows::core::Error::from(
+                windows::Win32::Foundation::E_FAIL,
+            ));
         }
         writer.DetachStream()?;
     }
     input.Seek(0)?;
-    let document = PdfDocument::LoadFromStreamAsync(&input)?.get()?;
+    PdfDocument::LoadFromStreamAsync(&input)?.get()
+}
+pub(crate) fn raster(
+    document: &PdfDocument,
+    page: u32,
+    edge_limit: u32,
+) -> Result<(ColorImage, u32), Box<dyn std::error::Error>> {
     let count = document.PageCount()?;
     if page >= count {
         return Err(format!("Page outside the document ({count} pages).").into());
@@ -60,7 +73,7 @@ fn render_page(data: &[u8], page: u32) -> Result<(ColorImage, u32), Box<dyn std:
     }
     let longest = size.Width.max(size.Height);
     let dimension =
-        |edge: f32| ((edge / longest * MAX_EDGE as f32).round() as u32).clamp(1, MAX_EDGE);
+        |edge: f32| ((edge / longest * edge_limit as f32).round() as u32).clamp(1, edge_limit);
     let options = PdfPageRenderOptions::new()?;
     options.SetDestinationWidth(dimension(size.Width))?;
     options.SetDestinationHeight(dimension(size.Height))?;
@@ -88,8 +101,8 @@ fn render_page(data: &[u8], page: u32) -> Result<(ColorImage, u32), Box<dyn std:
     limits.max_alloc = Some(48 * 1024 * 1024);
     image.limits(limits);
     let raster = image.decode()?;
-    let pixels = if raster.width().max(raster.height()) > MAX_EDGE {
-        raster.thumbnail(MAX_EDGE, MAX_EDGE)
+    let pixels = if raster.width().max(raster.height()) > edge_limit {
+        raster.thumbnail(edge_limit, edge_limit)
     } else {
         raster
     }
@@ -102,13 +115,13 @@ fn render_page(data: &[u8], page: u32) -> Result<(ColorImage, u32), Box<dyn std:
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::fmt::Write;
 
     // A font-independent two-page PDF with red and blue rectangles and
     // different page aspect ratios. Derive xref offsets from the actual bytes.
-    fn example() -> Vec<u8> {
+    pub(crate) fn example() -> Vec<u8> {
         let stream = |rgb: &str| {
             let data = format!("{rgb} rg 0 0 600 600 re f\n");
             format!("<< /Length {} >>\nstream\n{data}endstream", data.len())

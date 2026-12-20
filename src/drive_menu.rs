@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Location popup shared by Home cards and sidebar drives. Windows controls safe ejection. Hiding an entry affects the current sidebar only.
-use super::{egui, network, shell, view, App, Nav, Policy, Tab};
+use super::{egui, network, shell, view, App, Nav, Tab};
+use crate::view::floating;
 use egui::{vec2, Color32, Context, Key, Pos2, Sense};
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf, Prefix};
@@ -109,9 +110,15 @@ fn shortcut(ctx: &Context) -> Option<Choice> {
         None
     })
 }
+struct Target {
+    title: String,
+    detail: String,
+    icon: &'static str,
+    pinned: bool,
+}
 fn contents(
     ui: &mut egui::Ui,
-    path: &Path,
+    target: Target,
     can_paste: bool,
     lower: Option<bool>,
     more: bool,
@@ -119,23 +126,6 @@ fn contents(
     unmount: Option<bool>,
 ) -> Option<Choice> {
     use Choice::*;
-    ui.set_width(296.);
-    ui.spacing_mut().item_spacing = vec2(0., 0.);
-    if lower.is_none() {
-        ui.horizontal(|ui| {
-            let (r, _) = ui.allocate_exact_size(vec2(38., 32.), Sense::hover());
-            view::symbol(ui, r.center(), "\u{eda2}", 17., view::accent());
-            ui.add(
-                egui::Label::new(
-                    egui::RichText::new(path.display().to_string())
-                        .strong()
-                        .color(view::ink()),
-                )
-                .truncate(),
-            )
-            .on_hover_text(path.display().to_string());
-        });
-    }
     let groups: &[&[(Choice, &str, &str, &str)]] = if more {
         &[
             &[(More, "\u{e72b}", "Back", "")],
@@ -200,78 +190,68 @@ fn contents(
             ],
         ]
     };
-    let mut selected = None;
-    for (idx, group) in groups.iter().enumerate() {
-        if idx > 0 || lower.is_none() {
-            let (divider, _) =
-                ui.allocate_exact_size(vec2(ui.available_width(), 9.), Sense::hover());
-            ui.painter().hline(
-                divider.x_range(),
-                divider.center().y,
-                egui::Stroke::new(1_f32, Color32::from_white_alpha(26)),
-            );
-        }
-        for &(choice, icon, title, tip) in *group {
-            if (choice == Eject && eject.is_none()) || (choice == Unmount && unmount.is_none()) {
-                continue;
-            }
-            let enabled = (choice != Paste || can_paste)
-                && (choice != Eject || eject == Some(true))
-                && (choice != Unmount || unmount == Some(true));
-            let (r, response) = ui.allocate_exact_size(
-                vec2(ui.available_width(), 30.),
-                if enabled {
-                    Sense::click()
-                } else {
-                    Sense::hover()
-                },
-            );
-            let hovered = enabled && response.hovered();
-            if hovered {
-                ui.painter()
-                    .rect_filled(r, 6., Color32::from_white_alpha(22));
-            }
-            let color = if enabled {
-                view::ink()
+    let tools = if more {
+        vec![]
+    } else if lower.is_some() {
+        vec![
+            (CopyItem, "copy", "Copy", "Copy · Ctrl+C", true),
+            (Paste, "paste", "Paste", "Paste · Ctrl+V", can_paste),
+            (Rename, "rename", "Rename", "Rename · F2", true),
+            (Copy, "link", "Copy path", "Copy path", true),
+        ]
+    } else {
+        vec![
+            (Copy, "link", "Copy path", "Copy path", true),
+            (Paste, "paste", "Paste", "Paste here… · Ctrl+V", can_paste),
+            if target.pinned {
+                (Remove, "unpin", "Unpin", "Remove from favorites", true)
             } else {
-                view::muted().gamma_multiply(0.6)
-            };
-            if !icon.is_empty() {
-                view::symbol(
-                    ui,
-                    r.left_center() + vec2(18., 0.),
-                    icon,
-                    15.,
-                    if hovered {
-                        view::accent()
-                    } else {
-                        view::muted()
-                    },
-                );
-            }
-            ui.painter().text(
-                r.left_center() + vec2(39., 0.),
-                egui::Align2::LEFT_CENTER,
-                title,
-                egui::FontId::proportional(14.),
-                color,
-            );
-            ui.painter().text(
-                r.right_center() - vec2(9., 0.),
-                egui::Align2::RIGHT_CENTER,
-                tip,
-                egui::FontId::proportional(12.),
-                view::muted(),
-            );
-            if enabled
-                && response
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .clicked()
-            {
-                selected = Some(choice);
+                (Pin, "pin", "Pin", "Add to favorites", true)
+            },
+            (Properties, "info", "Info", "Properties · Alt+Enter", true),
+        ]
+    };
+    let actions: Vec<_> = tools.iter().map(|&(_, g, n, f, e)| (g, n, f, e)).collect();
+    let mut selected = floating::strip(ui, 356., &actions).map(|i| tools[i].0);
+    floating::frame(ui.ctx()).show(ui, |ui| {
+        ui.set_width(338.);
+        floating::header(ui, target.icon, &target.title, &target.detail);
+        let mut previous = None;
+        for (idx, group) in groups.iter().enumerate() {
+            for &(choice, icon, title, tip) in *group {
+                if tools.iter().any(|t| t.0 == choice)
+                    || (choice == Pin && target.pinned)
+                    || (choice == Eject && eject.is_none())
+                    || (choice == Unmount && unmount.is_none())
+                {
+                    continue;
+                }
+                if previous.is_some_and(|p| p != idx) {
+                    let (r, _) =
+                        ui.allocate_exact_size(vec2(ui.available_width(), 9.), Sense::hover());
+                    ui.painter().hline(
+                        r.x_range(),
+                        r.center().y,
+                        (1., Color32::from_white_alpha(26)),
+                    );
+                }
+                previous = Some(idx);
+                let enabled = (choice != Paste || can_paste)
+                    && (choice != Eject || eject == Some(true))
+                    && (choice != Unmount || unmount == Some(true));
+                let g = match choice {
+                    Window => "window",
+                    Explorer => "explorer",
+                    Remove => "unpin",
+                    Windows => "info",
+                    _ => icon,
+                };
+                if floating::row(ui, g, title, tip, enabled) {
+                    selected = Some(choice)
+                }
             }
         }
-    }
+    });
     selected
 }
 
@@ -417,7 +397,7 @@ impl App {
                     new_window(&path)
                 };
                 if let Err(e) = command.and_then(|mut cmd| cmd.spawn()) {
-                    self.notice = format!("Could not open another Orbit window. {e}");
+                    self.notice = format!("Could not open another MonkeyRoam window. {e}");
                 }
             }
             Choice::Pin => self.pin_folder(&path),
@@ -430,13 +410,7 @@ impl App {
                 if self.busy || self.dialog.is_some() {
                     return;
                 }
-                match shell::paste_paths() {
-                    Ok(files) => {
-                        let mode = self.paste_mode(shell::clipboard_sequence(), &files);
-                        self.offer(files, path, mode, Policy::Fail);
-                    }
-                    Err(e) => self.notice = e,
-                }
+                self.clip_read(path, ctx);
             }
             Choice::Explorer => {
                 super::send(self.tx.clone(), ctx.clone(), move || {
@@ -448,11 +422,7 @@ impl App {
             Choice::Terminal => self.folder_terminal(path, ctx),
             Choice::Windows => self.shell_item(path, true, ctx),
             Choice::CopyItem => {
-                self.cut = None;
-                self.notice = match shell::copy_paths(&[path]) {
-                    Ok(()) => "Folder copied.".into(),
-                    Err(e) => e,
-                };
+                self.clip_write(vec![path], false, ctx);
             }
             Choice::Search => self.search_folder(&path),
             Choice::Remove | Choice::Move | Choice::Rename | Choice::More | Choice::Manage => (),
@@ -479,6 +449,12 @@ impl App {
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => self.drive_menu.probe = None,
                 Err(_) => ctx.request_repaint_after(std::time::Duration::from_millis(60)),
             }
+        }
+        if self.drive_menu.more
+            && ctx.input(|i| i.key_pressed(Key::Escape) || i.key_pressed(Key::ArrowLeft))
+        {
+            self.drive_menu.more = false;
+            return;
         }
         let lower = if self.drive_menu.favorite {
             let Some(pin) = self
@@ -547,26 +523,57 @@ impl App {
             .order(egui::Order::Foreground)
             .sense(Sense::hover())
             .fixed_pos(self.drive_menu.position)
+            .constrain_to(ctx.screen_rect().shrink(8.))
             .constrain(true);
-        let fill = if self.graphite {
-            Color32::from_rgb(34, 35, 37)
-        } else {
-            Color32::from_rgb(21, 43, 69)
+        let p = &self.drive_menu.path;
+        let pin = self.favorites.pins.iter().find(|f| f.path == *p);
+        let mut target = Target {
+            icon: "folder",
+            title: pin.map_or_else(
+                || {
+                    p.file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned()
+                },
+                |f| f.title.clone(),
+            ),
+            detail: p.display().to_string(),
+            pinned: pin.is_some(),
         };
-        let frame = egui::Frame::popup(&ctx.style())
-            .fill(fill)
-            .corner_radius(13)
-            .inner_margin(8)
-            .stroke(egui::Stroke::new(1_f32, Color32::from_white_alpha(35)));
+        if lower.is_none() {
+            if let Some((_, net, local, name)) = self.drives.iter().find(|d| d.0 == *p) {
+                target.title = format!(
+                    "{} ({})",
+                    name,
+                    p.display().to_string().trim_end_matches('\\')
+                );
+                target.icon = if *net { "network" } else { "drive" };
+                if let Some((free, total)) = if *net {
+                    self.probes.state(p).capacity()
+                } else {
+                    *local
+                } {
+                    target.detail = format!(
+                        "{} free of {}",
+                        crate::model::bytes(free),
+                        crate::model::bytes(total)
+                    )
+                }
+            } else if self.cloud_location(p) {
+                target.icon = "cloud"
+            }
+        }
+        let can_paste = !self.busy && (self.demo || shell::has_files());
         let response = egui::Modal::new(id)
             .area(popup)
-            .frame(frame)
+            .frame(egui::Frame::NONE)
             .backdrop_color(Color32::TRANSPARENT)
             .show(ctx, |ui| {
                 contents(
                     ui,
-                    &self.drive_menu.path,
-                    !self.busy,
+                    target,
+                    can_paste,
                     lower,
                     self.drive_menu.more,
                     self.drive_menu
@@ -581,7 +588,7 @@ impl App {
                         .map(|_| !self.active_operations()),
                 )
             });
-        if response.should_close() {
+        if response.should_close() || ctx.input(|i| i.key_pressed(Key::Tab)) {
             self.drive_menu.open = false;
             return;
         }
@@ -607,6 +614,18 @@ impl App {
             .or_else(|| shortcut(ctx))
         {
             self.drive_menu.open = false;
+            if choice == Choice::Paste && !can_paste {
+                return;
+            }
+            if choice == Choice::Remove && !self.drive_menu.favorite {
+                if let Err(e) = self
+                    .favorites
+                    .edit(&self.drive_menu.path, crate::favorites::Edit::Remove)
+                {
+                    self.notice = e.to_string()
+                }
+                return;
+            }
             self.drive_action(choice, self.drive_menu.path.clone(), ctx);
             ctx.request_repaint();
         }
@@ -672,7 +691,7 @@ mod tests {
                 .shapes
                 .iter()
                 .find_map(|s| match &s.shape {
-                    egui::Shape::Text(t) if t.galley.text() == "Properties" => {
+                    egui::Shape::Text(t) if t.galley.text() == "Info" => {
                         Some(t.pos + t.galley.size() * 0.5)
                     }
                     _ => None,
@@ -713,7 +732,7 @@ mod tests {
             assert!(out
                 .shapes
                 .iter()
-                .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="Properties")));
+                .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="Info")));
         }
     }
     #[test]
@@ -890,7 +909,7 @@ mod tests {
         let out = frame(&mut a, &ctx, vec![]);
         locate(&out, "Eject…");
         locate(&out, "Unmount…");
-        locate(&out, "Properties");
+        locate(&out, "Info");
     }
     #[test]
     fn drive_popup_fits_and_hide_is_session_only() {
@@ -900,11 +919,11 @@ mod tests {
             "Open in new tab",
             "Open in new window",
             "Open in split pane",
-            "Add to favorites",
+            "Pin",
             "Copy path",
-            "Paste here…",
+            "Paste",
             "Open in File Explorer",
-            "Properties",
+            "Info",
         ] {
             locate(&out, entry);
         }

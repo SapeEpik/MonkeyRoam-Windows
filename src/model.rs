@@ -24,10 +24,24 @@ pub fn label(p: &Path) -> String {
     }
 }
 pub fn state() -> PathBuf {
-    std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
+    state_for(std::env::var_os("LOCALAPPDATA").map(PathBuf::from))
+}
+fn state_for(dir: Option<PathBuf>) -> PathBuf {
+    dir.filter(|p| p.is_absolute())
+        .or_else(|| crate::shell::known(&windows::Win32::UI::Shell::FOLDERID_LocalAppData))
         .unwrap_or_default()
         .join("OrbitFiles/tabs.txt")
+}
+#[test]
+fn state_uses_redirected_or_known_local_app_data() {
+    let custom = PathBuf::from(r"R:\Joséphine\App Data");
+    assert_eq!(
+        state_for(Some(custom.clone())),
+        custom.join("OrbitFiles/tabs.txt")
+    );
+    let known = state_for(None);
+    assert!(known.is_absolute());
+    assert_eq!(state_for(Some("relative".into())), known);
 }
 pub fn restore(s: &str) -> Vec<PathBuf> {
     let mut list: Vec<_> = s
@@ -72,6 +86,7 @@ pub fn list(path: &Path) -> io::Result<Vec<FileRow>> {
     list_filtered(path, false)
 }
 pub(super) fn list_filtered(path: &Path, hidden: bool) -> io::Result<Vec<FileRow>> {
+    let _mode = crate::cloud::expose_placeholders();
     if path == Path::new(HOME) {
         return Ok(vec![]);
     }
@@ -141,6 +156,9 @@ pub enum Nav {
     Initial,
 }
 pub struct Tab {
+    pub cursor: Option<usize>,
+    pub lanes: usize,
+    pub position: crate::navigation::Position,
     pub locate: Option<PathBuf>,
     pub request: Option<crate::browse::Request>,
     pub retry: Option<(PathBuf, Nav)>,
@@ -169,9 +187,31 @@ pub struct Tab {
     pub sizes: crate::details::Sizes,
     pub jump: crate::typeahead::Jump,
 }
+pub(crate) struct Listing {
+    pub rows: Vec<FileRow>,
+    order: Option<(usize, bool, Vec<usize>)>,
+}
+impl Listing {
+    pub fn prepare(rows: Vec<FileRow>, (sort, reverse): (usize, bool)) -> Self {
+        let order = (rows.len() >= 1024).then(|| {
+            let mut ids: Vec<_> = (0..rows.len()).collect();
+            Tab::sort_indices(&mut ids, &rows, sort, reverse, &Default::default());
+            (sort, reverse, ids)
+        });
+        Self { rows, order }
+    }
+}
+impl From<Vec<FileRow>> for Listing {
+    fn from(rows: Vec<FileRow>) -> Self {
+        Self { rows, order: None }
+    }
+}
 impl Tab {
     pub fn new(at: PathBuf) -> Self {
         Self {
+            lanes: 1,
+            cursor: None,
+            position: Default::default(),
             locate: None,
             request: None,
             retry: None,
@@ -213,12 +253,23 @@ impl Tab {
         self.at == Path::new(HOME)
     }
     pub fn arrive(&mut self, at: PathBuf, mode: Nav, rows: Vec<FileRow>) {
+        self.install_listing(at, mode, rows.into())
+    }
+    pub fn install_listing(&mut self, at: PathBuf, mode: Nav, listing: Listing) {
+        let Listing { rows, order } = listing;
         self.unavailable = false;
         self.request = None;
         self.retry = None;
         self.scan = None;
         let preserve = mode == Nav::Refresh && self.at == at;
-        let selected = if preserve {
+        let restoring = self.at == at && !self.position.selection.is_empty();
+        let saved = std::mem::take(&mut self.position.selection);
+        if self.at != at {
+            self.position.scroll = 0.;
+        }
+        let selected = if restoring {
+            saved
+        } else if preserve {
             self.paths().into_iter().collect::<BTreeSet<_>>()
         } else {
             BTreeSet::new()
@@ -251,13 +302,16 @@ impl Tab {
         self.address = address(&at);
         self.at = at;
         self.rows = rows.into();
-        self.ordered = None;
+        self.ordered = order.and_then(|(sort, reverse, ids)| {
+            ((sort, reverse) == (self.sort, self.reverse)).then_some(ids)
+        });
+        self.last_filter.clear();
         self.visible.clear();
         self.pending = None;
         self.sizes = Default::default();
         self.revision += 1;
         self.filter();
-        if preserve {
+        if preserve || restoring {
             for (pos, &i) in self.visible.iter().enumerate() {
                 let path = &self.rows[i].path;
                 if selected.contains(path) {
@@ -270,6 +324,7 @@ impl Tab {
         }
     }
     pub fn filter(&mut self) {
+        self.cursor = None;
         self.jump = Default::default();
         self.selected.clear();
         self.anchor = None;
@@ -302,21 +357,19 @@ impl Tab {
         let q = self.query.to_lowercase();
         let needle = memchr::memmem::Finder::new(q.as_bytes());
         let rows = &self.rows;
+        let matches =
+            |r: &FileRow| r.lower.starts_with(&q) || needle.find(r.lower.as_bytes()).is_some();
         if !self.last_filter.is_empty()
             && q.starts_with(&self.last_filter)
             && self.visible.len() < n / 3
         {
-            self.visible
-                .retain(|&i| needle.find(rows[i].lower.as_bytes()).is_some());
+            self.visible.retain(|&i| matches(&rows[i]));
         } else {
             self.visible.clear();
             let ordered = self.ordered.as_ref().unwrap();
             // Sequential reads avoid chasing shuffled pointers in a sorted view.
             if n >= 4096 {
-                let mask: Vec<bool> = rows
-                    .iter()
-                    .map(|r| needle.find(r.lower.as_bytes()).is_some())
-                    .collect();
+                let mask: Vec<bool> = rows.iter().map(matches).collect();
                 self.visible
                     .extend(ordered.iter().copied().filter(|&i| mask[i]));
             } else {
@@ -333,14 +386,26 @@ impl Tab {
     pub fn order(&mut self) {
         self.anchor = None;
         self.ordered = None;
-        let rows = &self.rows;
-        let sort = self.sort;
-        let reverse = self.reverse;
-        self.visible.sort_unstable_by(|&i, &j| {
+        Self::sort_indices(
+            &mut self.visible,
+            &self.rows,
+            self.sort,
+            self.reverse,
+            &self.sizes,
+        );
+    }
+    fn sort_indices(
+        indices: &mut [usize],
+        rows: &[FileRow],
+        sort: usize,
+        reverse: bool,
+        sizes: &crate::details::Sizes,
+    ) {
+        indices.sort_unstable_by(|&i, &j| {
             let (a, b) = (&rows[i], &rows[j]);
             b.dir.cmp(&a.dir).then_with(|| {
                 let ord = match sort {
-                    1 if a.dir => match (self.sizes.known(i), self.sizes.known(j)) {
+                    1 if a.dir => match (sizes.known(i), sizes.known(j)) {
                         (Some(x), Some(y)) => x.cmp(&y),
                         (Some(_), None) => return std::cmp::Ordering::Less,
                         (None, Some(_)) => return std::cmp::Ordering::Greater,
@@ -349,6 +414,12 @@ impl Tab {
                     1 => a.len.cmp(&b.len),
                     2 => a.date.cmp(&b.date),
                     3 => a.kind.cmp(&b.kind),
+                    4..=6 => match (sizes.media.key(i, sort), sizes.media.key(j, sort)) {
+                        (Some(a), Some(b)) => a.cmp(&b),
+                        (Some(_), None) => return std::cmp::Ordering::Less,
+                        (None, Some(_)) => return std::cmp::Ordering::Greater,
+                        _ => std::cmp::Ordering::Equal,
+                    },
                     _ => std::cmp::Ordering::Equal,
                 }
                 .then_with(|| a.lower.cmp(&b.lower));
@@ -361,6 +432,7 @@ impl Tab {
         });
     }
     pub fn select(&mut self, pos: usize, ctrl: bool, shift: bool) {
+        self.cursor = Some(pos);
         let i = self.visible[pos];
         if !ctrl {
             self.selected.clear()
@@ -416,8 +488,7 @@ pub fn target(parent: &Path, name: &str) -> Result<PathBuf, String> {
         Ok(p)
     }
 }
-pub fn save_tabs(path: &Path, tabs: &[Tab]) -> io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
+pub fn save_tabs(path: &Path, tabs: &[Tab], panes: &[usize], active: usize) -> io::Result<()> {
     use windows::{
         core::PCWSTR,
         Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_REPLACE_EXISTING},
@@ -426,13 +497,9 @@ pub fn save_tabs(path: &Path, tabs: &[Tab]) -> io::Result<()> {
         fs::create_dir_all(dir)?
     }
     let temp = path.with_extension(format!("{}.tmp", std::process::id()));
-    let data = tabs
-        .iter()
-        .map(|t| t.at.display().to_string())
-        .collect::<Vec<_>>()
-        .join("\r\n");
+    let data = crate::navigation::encode(tabs, panes, active)?;
     fs::write(&temp, data)?;
-    let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
+    let wide = crate::transfer::file_path;
     let (a, b) = (wide(&temp), wide(path));
     // Both strings are live and NUL terminated. Never truncate the active settings file.
     unsafe {

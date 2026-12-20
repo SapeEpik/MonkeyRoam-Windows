@@ -1,0 +1,47 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>0.18.0 · MonkeyRoam</title>
+<link rel="icon" href="images/monkeyroam.png">
+<link rel="stylesheet" href="site.css">
+<style>
+main,nav,footer{max-width:860px}
+header{position:sticky;top:0;background:#090e1bf5;z-index:1}
+nav{min-height:64px;gap:clamp(10px,3vw,26px)}
+nav .brand{margin-right:auto}
+h1{font-size:clamp(36px,6vw,62px)}
+.introduction{padding:clamp(36px,6vw,72px) 0 0}
+.introduction p{max-width:64ch;font-size:18px}
+section{padding:32px 0 46px;scroll-margin-top:70px}
+h2{font-size:clamp(26px,4vw,36px);margin-bottom:20px}
+h3{margin-top:32px}
+p,li,pre{color:#c4cfe4;line-height:1.75}
+li+li{margin-top:12px}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font:clamp(14px,1.5vw,16px)/1.7 Consolas,monospace}
+@media(max-width:500px){nav .brand img{width:26px;height:26px}nav .brand{font-size:17px}ul{padding-left:20px}}
+@media print{header,footer,.actions{display:none}body,p,li,pre,a{color:black;background:white}}
+</style>
+</head>
+<body>
+<header><nav aria-label="Documents">
+<a class="brand" href="index.html" aria-label="Back to MonkeyRoam"><img src="images/monkeyroam.png" width="36" height="36" alt="">MonkeyRoam</a>
+<a href="index.html#download">Windows builds</a></nav></header><main>
+<section class="introduction"><div class="eyebrow">Release notes</div><h1>MonkeyRoam 0.18.0</h1>
+<p>MonkeyRoam is the new name for Orbit. Existing settings, history and indexes carry over.</p>
+</section><section><h2>What changed</h2>
+<p><strong>Archives.</strong> Open ZIP, 7z, TAR and RAR files in tabs. Preview entries and drag them out. Save changes to standard unencrypted single-part ZIPs with a backup. RAR is read-only.</p>
+<p><strong>Phones and cameras.</strong> Browse compatible USB devices, preview media and import photos. Unlock the device and allow file transfer first. Edits to temporary copies do not sync back automatically.</p>
+<p><strong>Home.</strong> Group favorite folders, customize menus and choose a workspace scene. Toggle ASCII progress bars in Appearance.</p>
+<p><strong>Finding files.</strong> Search highlights matches. Use F6 to switch panes and Ctrl+Shift+Enter to open a folder in the background. Adjust indexing in Performance.</p>
+<p><strong>File details.</strong> Sort supported media by dimensions or duration. Inspect large folders and compare logical and allocated space in Drive Properties.</p>
+</section><section><h2>Windows builds</h2>
+<p><a href="index.html#download">See installer and portable filenames for x64 and ARM64 →</a></p>
+<p>Check Settings → System → About → System type. The original filenames keep signed updates compatible. The installer adds a Start menu shortcut. For portable use, save the app in a writable folder.</p>
+</section><section><h2>Verification</h2>
+<p>Run Get-FileHash .\Orbit.exe -Algorithm SHA256 in PowerShell, substituting your filename, and compare the result with SHA256SUMS.txt. The updater verifies detached signatures and the embedded signature. Terminal Monkey uses a private certificate. Windows may block a download. Leave Windows protections enabled.</p>
+</section><section><h2>Testing and limits</h2>
+<p>The ARM64 build was cross-compiled. Live testing on ARM64 hardware is pending. Device features depend on Windows drivers and file transfer permissions. Media support depends on installed codecs. Back up files before testing changes to archives or transfers.</p>
+</section></main></body></html>

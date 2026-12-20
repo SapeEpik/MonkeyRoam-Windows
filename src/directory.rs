@@ -77,6 +77,86 @@ fn parse(data: &[u8]) -> io::Result<(Record, usize)> {
         next,
     ))
 }
+// False means the provider does not implement FileFullDirectoryInfo and no entries were emitted.
+fn enumerate_records(
+    file: &File,
+    buf: &mut [u64],
+    stop: &AtomicBool,
+    mut visit: impl FnMut(Record),
+) -> io::Result<bool> {
+    let mut first = true;
+    while !stop.load(Relaxed) {
+        let class = if first {
+            FileFullDirectoryRestartInfo
+        } else {
+            FileFullDirectoryInfo
+        };
+        let size = std::mem::size_of_val(buf);
+        // The buffer is initialized, aligned to 8 bytes and exclusively borrowed.
+        if let Err(e) = unsafe {
+            GetFileInformationByHandleEx(handle(file), class, buf.as_mut_ptr().cast(), size as u32)
+        } {
+            if e.code() == windows::Win32::Foundation::ERROR_NO_MORE_FILES.to_hresult() {
+                break;
+            }
+            if first {
+                return Ok(false);
+            }
+            return Err(io::Error::other(e));
+        }
+        first = false;
+        // All u64 bit patterns are valid, and the slice never outlives this call.
+        let mut data = unsafe { std::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), size) };
+        while !stop.load(Relaxed) {
+            let (r, next) = parse(data)?;
+            visit(r);
+            if next == 0 {
+                break;
+            }
+            data = &data[next..];
+        }
+    }
+    Ok(true)
+}
+
+pub(crate) fn index_entries(
+    path: &Path,
+    stop: &AtomicBool,
+    mut visit: impl FnMut(OsString, u32, u64, Option<u64>),
+) -> io::Result<usize> {
+    let file = OpenOptions::new()
+        .access_mode(FILE_LIST_DIRECTORY.0 | FILE_READ_ATTRIBUTES.0)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0 | FILE_FLAG_OPEN_REPARSE_POINT.0)
+        .open(path);
+    if let Ok(file) = file {
+        if file.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
+            return Err(io::Error::other("Skipped reparse point"));
+        }
+        thread_local! {static BUF:std::cell::RefCell<Vec<u64>>=std::cell::RefCell::new(vec![0;8192]);}
+        if BUF.with_borrow_mut(|buf| {
+            enumerate_records(&file, buf, stop, |r| {
+                if r.name != "." && r.name != ".." {
+                    visit(r.name, r.attributes, r.len, Some(r.allocated));
+                }
+            })
+        })? {
+            return Ok(0);
+        }
+    }
+    let mut skipped = 0;
+    for entry in fs::read_dir(path)? {
+        if stop.load(Relaxed) {
+            break;
+        }
+        if let Ok((name, meta)) = entry.and_then(|e| Ok((e.file_name(), e.metadata()?))) {
+            visit(name, meta.file_attributes(), meta.len(), None);
+        } else {
+            skipped += 1;
+        }
+    }
+    Ok(skipped)
+}
+
 struct Directory {
     path: PathBuf,
     _pin: File,
@@ -167,16 +247,16 @@ impl<F: FnMut(Stats)> Counter<'_, F> {
             }
         }
     }
-    fn entry(&mut self, dir: &mut Directory, r: Record) {
+    fn entry(&mut self, parent: &Path, pending: &mut Vec<OsString>, r: Record) {
         if r.name == "." || r.name == ".." {
             return;
         }
-        let path = dir.path.join(&r.name);
+        let path = parent.join(&r.name);
         if r.attributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
             self.issues
                 .skip(&path, io::Error::other("Skipped a link or reparse point"));
         } else if r.attributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0 {
-            dir.pending.push(r.name);
+            pending.push(r.name);
         } else {
             let alloc =
                 if r.attributes & (FILE_ATTRIBUTE_COMPRESSED.0 | FILE_ATTRIBUTE_SPARSE_FILE.0) != 0
@@ -205,42 +285,11 @@ impl<F: FnMut(Stats)> Counter<'_, F> {
         Ok(())
     }
     fn enumerate(&mut self, dir: &mut Directory, buf: &mut [u64]) -> io::Result<()> {
-        let mut first = true;
-        while !self.flag.load(Relaxed) {
-            let class = if first {
-                FileFullDirectoryRestartInfo
-            } else {
-                FileFullDirectoryInfo
-            };
-            let size = std::mem::size_of_val(buf);
-            // The buffer is initialized, aligned to 8 bytes and exclusively borrowed.
-            if let Err(e) = unsafe {
-                GetFileInformationByHandleEx(
-                    handle(&dir._pin),
-                    class,
-                    buf.as_mut_ptr().cast(),
-                    size as u32,
-                )
-            } {
-                if e.code() == windows::Win32::Foundation::ERROR_NO_MORE_FILES.to_hresult() {
-                    break;
-                }
-                if first {
-                    return self.fallback(dir);
-                }
-                return Err(io::Error::other(e));
-            }
-            first = false;
-            // All u64 bit patterns are valid, and the slice never outlives this call.
-            let mut data = unsafe { std::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), size) };
-            while !self.flag.load(Relaxed) {
-                let (r, next) = parse(data)?;
-                self.entry(dir, r);
-                if next == 0 {
-                    break;
-                }
-                data = &data[next..];
-            }
+        let stop = self.flag;
+        if !enumerate_records(&dir._pin, buf, stop, |r| {
+            self.entry(&dir.path, &mut dir.pending, r)
+        })? {
+            self.fallback(dir)?;
         }
         Ok(())
     }

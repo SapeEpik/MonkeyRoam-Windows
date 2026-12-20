@@ -41,6 +41,7 @@ fn choices(query: &str) -> Vec<(&'static str, &'static str, Action)> {
         ("Toggle split view", "Ctrl+D", Split),
         ("Toggle preview", "Space", Preview),
         ("Quick Look", "F3", QuickLook),
+        ("Phones, cameras and portable devices", "", Devices),
         ("Mount disk or ISO image", "", Mount(None)),
         ("New tab", "Ctrl+T", New),
         ("Go to Home", "", Open(HOME.into())),
@@ -57,6 +58,8 @@ fn choices(query: &str) -> Vec<(&'static str, &'static str, Action)> {
         ("Keyboard shortcuts", "", Help),
         ("Search indexed files and folders", "Ctrl+P", Indexed),
         ("Settings and personalization", "Ctrl+,", Personalize),
+        ("Customize Home and sidebar", "", CustomizeHome),
+        ("Customize context menus", "", CustomizeMenus),
         ("Toggle sidebar", "Ctrl+B", ToggleSidebar),
         ("Toggle focus mode", "F11", FocusMode),
     ]

@@ -37,6 +37,8 @@ pub type Checkpoint =
     Box<dyn Fn(&Report) -> io::Result<()> + Send + Sync + std::panic::RefUnwindSafe>;
 #[derive(Default)]
 pub struct Control {
+    pub(crate) approval: Option<std::sync::mpsc::Sender<crate::Msg>>,
+    pub(crate) skip_approval: AtomicBool,
     // Internal state of the current serialized root; shared with its file pool.
     pub(crate) network: AtomicBool,
     pub(crate) uncertain: AtomicBool,
@@ -46,6 +48,10 @@ pub struct Control {
     pub workers: AtomicU64,
     pub paused: AtomicBool,
     pub cancelled: AtomicBool,
+    pub scanned: AtomicU64,
+    pub verifying: AtomicBool,
+    #[cfg(test)]
+    pub(crate) available_override: Option<u64>,
     pub bytes: AtomicU64,
     pub total_bytes: AtomicU64,
     pub done: AtomicU64,
@@ -89,6 +95,45 @@ unsafe extern "system" {
 
 fn wide(p: &Path) -> Vec<u16> {
     p.as_os_str().encode_wide().chain([0]).collect()
+}
+// Raw Win32 file APIs do not get std::fs's automatic long-path handling.
+// Keep Shell namespace strings unchanged. Only expand normalized filesystem paths.
+pub(crate) fn file_path(p: &Path) -> Vec<u16> {
+    let mut units = wide(p);
+    if units.len() <= 260
+        || !p.is_absolute()
+        || p.components().any(|c| matches!(c, Component::ParentDir))
+    {
+        return units;
+    }
+    let prefix = match p.components().next() {
+        Some(Component::Prefix(v)) => v.kind(),
+        _ => return units,
+    };
+    let (head, skip) = match prefix {
+        std::path::Prefix::Disk(_) => (r"\\?\", 0),
+        std::path::Prefix::UNC(..) => (r"\\?\UNC\", 2),
+        _ => return units,
+    };
+    // Rebuild normal components so verbatim paths have no "." or mixed separators.
+    let normalized: PathBuf = p.components().collect();
+    units = wide(&normalized);
+    for unit in &mut units {
+        if *unit == 47 {
+            *unit = 92;
+        }
+    }
+    head.encode_utf16()
+        .chain(units.into_iter().skip(skip))
+        .collect()
+}
+
+pub(crate) fn rename_file(from: &Path, to: &Path) -> io::Result<()> {
+    let (a, b) = (file_path(from), file_path(to));
+    if unsafe { MoveFileExW(a.as_ptr(), b.as_ptr(), 0) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 fn invalid(msg: &str) -> io::Error {
     io::Error::other(msg)
@@ -153,7 +198,7 @@ fn native_copy(src: &Path, to: &Path, len: u64, c: &Control, stage: &Stage) -> i
         credited: 0,
         len,
     };
-    let (a, b) = (wide(src), wide(to));
+    let (a, b) = (file_path(src), file_path(to));
     // COPY_FILE_FAIL_IF_EXISTS. Native copy also handles NTFS alternate streams.
     if unsafe {
         CopyFileExW(
@@ -174,12 +219,8 @@ fn native_copy(src: &Path, to: &Path, len: u64, c: &Control, stage: &Stage) -> i
 }
 
 fn publish(src: &Path, to: &Path) -> io::Result<()> {
-    let (a, b) = (wide(src), wide(to));
-    // No REPLACE_EXISTING and no cross-volume copy/delete fallback.
-    if unsafe { MoveFileExW(a.as_ptr(), b.as_ptr(), 0) } == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
+    // No replacement and no cross-volume copy/delete fallback.
+    rename_file(src, to)
 }
 
 // A connection can drop after the server committed a rename but before the
@@ -346,6 +387,7 @@ fn scan(root: &Path, c: &Control) -> io::Result<Vec<Entry>> {
             source_file(&item.src)?;
         }
         entries.push(item);
+        c.scanned.fetch_add(1, Relaxed);
     }
     Ok(entries)
 }
@@ -373,6 +415,8 @@ pub(crate) fn pin_dir(path: &Path) -> io::Result<File> {
 #[path = "stage.rs"]
 mod stage;
 use stage::Stage;
+#[path = "root_files.rs"]
+pub(crate) mod root_files;
 
 pub fn guarded_rename(src: &Path, to: &Path) -> io::Result<()> {
     let source = checked(src)?;
@@ -446,7 +490,7 @@ fn streams(path: &Path) -> io::Result<Vec<OsString>> {
         name: [0; 296],
     };
     let mut list = Vec::new();
-    let handle = unsafe { FindFirstStreamW(wide(path).as_ptr(), 0, &mut data, 0) };
+    let handle = unsafe { FindFirstStreamW(file_path(path).as_ptr(), 0, &mut data, 0) };
     if handle == -1 {
         let error = io::Error::last_os_error();
         return if error.raw_os_error() == Some(38) {
@@ -562,7 +606,7 @@ fn recovery_dir(parent: &Path) -> io::Result<PathBuf> {
         ));
         match fs::create_dir(&dir) {
             Ok(()) => {
-                if unsafe { SetFileAttributesW(wide(&dir).as_ptr(), 2) } == 0 {
+                if unsafe { SetFileAttributesW(file_path(&dir).as_ptr(), 2) } == 0 {
                     let error = io::Error::last_os_error();
                     let _ = fs::remove_dir(&dir);
                     return Err(error);
@@ -602,15 +646,33 @@ impl Job {
                         .fetch_add(self.entries.iter().map(|x| x.size).sum(), Relaxed);
                     return Ok(None);
                 }
+                // Stage a copy before requesting approval. Never let the shell
+                // move the original or bypass our verification and rollback.
+                Err(e)
+                    if !self.entries[0].directory
+                        && root_files::needs_approval(&self.target, &e) => {}
                 Err(e) if e.raw_os_error() == Some(17) => {} // ERROR_NOT_SAME_DEVICE
                 Err(e) => return Err(e),
             }
+        }
+        // A rename can fall back to staging under Windows approval or a
+        // redirected path. Recheck capacity if we budgeted for a rename.
+        if mode == Mode::Move && same_root(root, dest) {
+            check_capacity(dest, checked_bytes(self.entries.iter().map(|e| e.size))?, c)?;
         }
         self.staged(mode, c)
     }
 
     fn staged(&self, mode: Mode, c: &Control) -> io::Result<Option<PathBuf>> {
-        let mut stage = Stage::new(self.target.parent().unwrap())?;
+        let mut stage = Stage::new(self.target.parent().unwrap()).map_err(|e| {
+            io::Error::new(
+                e.kind(),
+                format!(
+                    "Creating staging folder in {}: {e}",
+                    self.target.parent().unwrap().display()
+                ),
+            )
+        })?;
         let payload = stage.path.join("payload");
         let outcome = (|| {
             if let Some(marker) = &c.intent {
@@ -624,7 +686,16 @@ impl Job {
             parallel::copy_entries(&self.entries, &payload, c, &stage)?;
             c.check()?;
             if mode == Mode::Copy {
-                publication_result(publish(&payload, &self.target), &self.target, c)?;
+                stage
+                    .publish_copy(&payload, &self.target, c, || {
+                        root_files::publish_staged(&payload, &self.target, c)
+                    })
+                    .map_err(|e| {
+                        io::Error::new(
+                            e.kind(),
+                            format!("Publishing staged copy to {}: {e}", self.target.display()),
+                        )
+                    })?;
                 return Ok(None);
             }
             self.commit_move(&payload, c).map(Some)
@@ -650,7 +721,10 @@ impl Job {
     fn commit_move(&self, payload: &Path, c: &Control) -> io::Result<PathBuf> {
         let root = &self.entries[0].src;
         c.show(root);
-        verify_copy(&self.entries, root, payload, c)?;
+        c.verifying.store(true, Relaxed);
+        let verified = verify_copy(&self.entries, root, payload, c);
+        c.verifying.store(false, Relaxed);
+        verified?;
         c.check()?;
         let dir = recovery_dir(root.parent().unwrap())?;
         let backup = dir.join(root.file_name().unwrap());
@@ -670,7 +744,13 @@ impl Job {
         // On any failure restore it without overwriting a late arrival.
         let result = verify_copy(&self.entries, &backup, payload, c)
             .and_then(|_| c.check())
-            .and_then(|_| publication_result(publish(payload, &self.target), &self.target, c));
+            .and_then(|_| {
+                publication_result(
+                    root_files::publish_staged(payload, &self.target, c),
+                    &self.target,
+                    c,
+                )
+            });
         if let Err(error) = result {
             if let Err(restore) = restore_backup(&backup, root) {
                 c.uncertain.store(true, Relaxed);
@@ -685,6 +765,53 @@ impl Job {
     }
 }
 
+// Inputs and destination have been canonicalized. This includes UNC share
+// names and resolves drive aliases before deciding whether a move needs space.
+fn same_root(a: &Path, b: &Path) -> bool {
+    a.ancestors()
+        .last()
+        .zip(b.ancestors().last())
+        .is_some_and(|(x, y)| key(x) == key(y))
+}
+pub(crate) fn checked_bytes(mut bytes: impl Iterator<Item = u64>) -> io::Result<u64> {
+    bytes.try_fold(0u64, |sum, n| {
+        sum.checked_add(n)
+            .ok_or_else(|| invalid("Transfer size exceeds the supported range."))
+    })
+}
+pub(crate) fn available(dest: &Path) -> Option<u64> {
+    use windows::{core::PCWSTR, Win32::Storage::FileSystem::GetDiskFreeSpaceExW};
+    let mut units = file_path(dest);
+    if units.len() > 1 && units[units.len() - 2] != 92 {
+        units.insert(units.len() - 1, 92);
+    }
+    let mut free = 0;
+    unsafe { GetDiskFreeSpaceExW(PCWSTR(units.as_ptr()), Some(&mut free), None, None) }.ok()?;
+    Some(free)
+}
+pub(crate) fn require_space(dest: &Path, needed: u64, free: Option<u64>) -> io::Result<()> {
+    // Servers may withhold quota information. Staging and rollback still apply.
+    if let Some(free) = free.filter(|v| *v < needed) {
+        let deficit = needed - free;
+        return Err(io::Error::new(io::ErrorKind::StorageFull,format!(
+            "Not enough space in {}. Need {} ({} bytes), {} available. Free at least {} and retry.",
+            dest.display(),crate::model::bytes(needed),needed,crate::model::bytes(free),crate::model::bytes(deficit))));
+    }
+    Ok(())
+}
+fn check_capacity(dest: &Path, needed: u64, c: &Control) -> io::Result<()> {
+    c.check()?;
+    if needed == 0 {
+        return Ok(());
+    }
+    #[cfg(test)]
+    if let Some(free) = c.available_override {
+        return require_space(dest, needed, Some(free));
+    }
+    let free = available(dest);
+    c.check()?;
+    require_space(dest, needed, free)
+}
 fn prepare(
     sources: &[PathBuf],
     dest: &Path,
@@ -729,6 +856,21 @@ fn prepare(
             return Err(invalid("Overlapping source paths"));
         }
     }
+    let total = checked_bytes(
+        jobs.iter()
+            .flat_map(|j| j.entries.iter().map(|item| item.size)),
+    )?;
+    let needed = if mode == Mode::Copy {
+        total
+    } else {
+        checked_bytes(
+            jobs.iter()
+                .filter(|j| !same_root(&j.entries[0].src, &dest))
+                .flat_map(|j| j.entries.iter().map(|item| item.size)),
+        )?
+    };
+    check_capacity(&dest, needed, c)?;
+    c.total_bytes.store(total, Relaxed);
     Ok(jobs)
 }
 
@@ -741,7 +883,7 @@ pub fn run(
 ) -> Report {
     let mut result = Report::default();
     let c = control;
-    for v in [&c.bytes, &c.total_bytes, &c.done, &c.total] {
+    for v in [&c.bytes, &c.total_bytes, &c.done, &c.total, &c.scanned] {
         v.store(0, Relaxed);
     }
     c.show(dest);
@@ -759,10 +901,6 @@ pub fn run(
     result.skipped = sources.len() - jobs.len();
     c.total
         .store(jobs.iter().map(|j| j.entries.len() as u64).sum(), Relaxed);
-    c.total_bytes.store(
-        jobs.iter().flat_map(|j| &j.entries).map(|e| e.size).sum(),
-        Relaxed,
-    );
     let mut halted = false;
     let remote_dest = parallel::remote(dest);
     for job in jobs {
@@ -796,6 +934,13 @@ pub fn run(
             Err(e) => {
                 c.bytes.store(bytes, Relaxed);
                 c.done.store(done, Relaxed);
+                if c.skip_approval.swap(false, Relaxed)
+                    && !c.uncertain.load(Relaxed)
+                    && e.kind() == io::ErrorKind::Interrupted
+                {
+                    result.skipped += 1;
+                    continue;
+                }
                 result.cancelled = c.cancelled.load(Relaxed);
                 if !result.cancelled || e.kind() != io::ErrorKind::Interrupted {
                     result
@@ -804,7 +949,8 @@ pub fn run(
                 }
                 // Do not hammer an unavailable endpoint. Later roots have not
                 // started, and successful roots keep their journal checkpoints.
-                halted = network || c.uncertain.load(Relaxed);
+                halted =
+                    network || c.uncertain.load(Relaxed) || e.kind() == io::ErrorKind::StorageFull;
                 if !c.uncertain.load(Relaxed) {
                     result.retry.push(job.original);
                 }

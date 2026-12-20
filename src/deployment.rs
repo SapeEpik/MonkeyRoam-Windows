@@ -25,10 +25,22 @@ fn known(g: &GUID) -> Result<PathBuf, String> {
     }
 }
 pub fn exe() -> Result<PathBuf, String> {
-    Ok(known(&FOLDERID_LocalAppData)?.join(r"Programs\Orbit\Orbit.exe"))
+    let base = known(&FOLDERID_LocalAppData)?.join("Programs");
+    let legacy = base.join(r"Orbit\Orbit.exe");
+    // Updated installs keep their existing location and uninstall registration.
+    Ok(if legacy.try_exists().map_err(|e| e.to_string())? {
+        legacy
+    } else {
+        base.join(r"MonkeyRoam\MonkeyRoam.exe")
+    })
 }
 pub fn link() -> Result<PathBuf, String> {
-    Ok(known(&FOLDERID_Programs)?.join("Orbit.lnk"))
+    let name = if exe()?.ends_with("Orbit.exe") {
+        "Orbit.lnk"
+    } else {
+        "MonkeyRoam.lnk"
+    };
+    Ok(known(&FOLDERID_Programs)?.join(name))
 }
 pub fn ask(text: &str, confirm: bool) -> bool {
     let s = wide(Path::new(text));
@@ -36,7 +48,7 @@ pub fn ask(text: &str, confirm: bool) -> bool {
         MessageBoxW(
             None,
             PCWSTR(s.as_ptr()),
-            w!("Orbit"),
+            w!("MonkeyRoam"),
             if confirm {
                 MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2
             } else {

@@ -248,6 +248,10 @@ fn download(
     let remote = join(base, &e.name)?;
     let dest = crate::model::target(folder, &e.name)?;
 
+    if let Some(size) = e.size {
+        crate::transfer::require_space(folder, size, crate::transfer::available(folder))
+            .map_err(io)?;
+    }
     p.total.store(e.size.unwrap_or_default(), Relaxed);
     static SERIAL: AtomicU64 = AtomicU64::new(0);
     let temp = folder.join(format!(
@@ -275,12 +279,7 @@ fn download(
     if e.size.is_some_and(|n| n != len) {
         return Err("Download size changed. Refresh and retry.".into());
     }
-    use std::os::windows::ffi::OsStrExt;
-    use windows::{core::PCWSTR, Win32::Storage::FileSystem::MoveFileW};
-    let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
-    let (a, b) = (wide(&stage.0), wide(&dest));
-    // Same directory, no replacement if another writer won the destination.
-    unsafe { MoveFileW(PCWSTR(a.as_ptr()), PCWSTR(b.as_ptr())) }.map_err(|e| e.to_string())?;
+    crate::transfer::rename_file(&stage.0, &dest).map_err(io)?;
     // The staging name no longer belongs to us after publication.
     stage.1 = false;
     Ok(())

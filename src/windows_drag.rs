@@ -79,9 +79,22 @@ fn pressed() -> bool {
             < 0
     }
 }
-fn export(hwnd: HWND, files: &[PathBuf], moving: bool) -> windows::core::Result<DROPEFFECT> {
+fn export(
+    hwnd: HWND,
+    files: &[PathBuf],
+    moving: bool,
+    temporary: bool,
+) -> windows::core::Result<DROPEFFECT> {
     let _ole = Apartment::enter()?;
     let data = shell_files(files)?;
+    // The target may take ownership of the transfer after Drop. Let the
+    // shell negotiate async extraction, keeping the drag loop on its STA.
+    use windows::core::Interface;
+    if let Ok(async_data) = data.cast::<IDataObjectAsyncCapability>() {
+        unsafe {
+            let _ = async_data.SetAsyncMode(!temporary);
+        }
+    }
     if !pressed() {
         return Ok(DROPEFFECT_NONE);
     }
@@ -97,7 +110,7 @@ fn export(hwnd: HWND, files: &[PathBuf], moving: bool) -> windows::core::Result<
 }
 #[derive(Default)]
 pub(super) struct Bridge {
-    window: isize,
+    pub(super) window: isize,
     reset: bool,
 }
 impl Bridge {
@@ -149,6 +162,22 @@ impl App {
         };
         self.bridge.window = win.hwnd.get();
         let hwnd = HWND(self.bridge.window as *mut _);
+        if self.archive.active() && self.archive.dragging() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(16));
+            if outside(hwnd) && pressed() && !ctx.input(|i| i.key_pressed(Key::Escape)) {
+                if let Some(files) = self.archive.take_drag() {
+                    self.bridge.reset = true;
+                    let result = export(hwnd, &files, false, true);
+                    self.archive.export_result(
+                        result
+                            .map(|v| v != DROPEFFECT_NONE)
+                            .map_err(|e| e.to_string()),
+                    );
+                    ctx.request_repaint();
+                }
+            }
+            return;
+        }
         if self.drag.is_none() {
             return;
         }
@@ -169,7 +198,7 @@ impl App {
         let moving =
             ctx.input(|i| i.modifiers.shift && !i.modifiers.ctrl) && !desktop::shared_selected(tab);
         self.bridge.reset = true;
-        self.notice = match export(hwnd, &files, moving) {
+        self.notice = match export(hwnd, &files, moving, false) {
             Ok(DROPEFFECT_NONE) => "Drag cancelled.".into(),
             Ok(DROPEFFECT_MOVE) => "Move accepted by Windows.".into(),
             Ok(_) => "Files handed to Windows.".into(),

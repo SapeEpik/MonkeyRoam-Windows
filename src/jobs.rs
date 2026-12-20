@@ -61,7 +61,7 @@ impl App {
         ctx: &Context,
     ) {
         if self.store.is_none() && !self.demo {
-            self.notice="Transfers disabled. Check history access or close another Orbit window and restart.".into();
+            self.notice="Transfers disabled. Check history access or close another MonkeyRoam window and restart.".into();
             return;
         }
         if mode == Mode::Move {
@@ -74,7 +74,10 @@ impl App {
             dest,
             mode,
             policy,
-            control: Arc::default(),
+            control: Arc::new(Control {
+                approval: Some(self.tx.clone()),
+                ..Default::default()
+            }),
             started: None,
             report: None,
             undone: false,
@@ -180,12 +183,29 @@ impl App {
                 ""
             }
         );
-        let dest = j.dest.clone();
-        let sources = if j.mode == Mode::Move {
-            j.sources.clone()
-        } else {
-            vec![]
-        };
+        let refresh: Vec<_> = self
+            .tabs
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| {
+                t.pending.is_none()
+                    && (t.at == j.dest
+                        || j.mode == Mode::Move
+                            && j.sources
+                                .iter()
+                                .any(|p| p.parent() == Some(&t.at) || t.at.starts_with(p)))
+            })
+            .map(|(i, _)| i)
+            .collect();
+        if j.mode == Mode::Move && !self.shelf.items.is_empty() {
+            self.shelf.relocate(
+                report
+                    .committed
+                    .iter()
+                    .map(|(a, b, _)| (a.clone(), b.clone()))
+                    .collect(),
+            );
+        }
         j.report = Some(report);
         // Keep only recent completed history. Never evict live jobs.
         let mut complete = 0;
@@ -210,16 +230,8 @@ impl App {
             true
         });
         self.jobs.reverse();
-        for i in 0..self.tabs.len() {
-            let t = &self.tabs[i];
-            if t.pending.is_none()
-                && (t.at == dest
-                    || sources
-                        .iter()
-                        .any(|p| p.parent() == Some(&t.at) || t.at.starts_with(p)))
-            {
-                self.go(i, t.at.clone(), Nav::Refresh, ctx);
-            }
+        for i in refresh {
+            self.go(i, self.tabs[i].at.clone(), Nav::Refresh, ctx);
         }
         self.notice = summary;
         self.persist(id);

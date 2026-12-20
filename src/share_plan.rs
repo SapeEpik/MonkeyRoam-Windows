@@ -191,7 +191,7 @@ impl Plan {
         let (_sd, descriptor) = descriptor(&self.sid, d.rights)?;
         let mut name = wide(&d.name);
         let mut target = wide(d.path.to_str().unwrap());
-        let mut note = wide("Created with Orbit");
+        let mut note = wide("Created with MonkeyRoam");
         let info = SHARE_INFO_502 {
             shi502_netname: PWSTR(name.as_mut_ptr()),
             shi502_type: STYPE_DISKTREE,

@@ -13,8 +13,75 @@ use windows::{
         UI::{Input::KeyboardAndMouse::GetActiveWindow, Shell::*, WindowsAndMessaging::*},
     },
 };
+#[path = "associations.rs"]
+pub(crate) mod associations;
+#[path = "shell_more.rs"]
+pub(crate) mod more;
 fn wide(p: &Path) -> Vec<u16> {
     p.as_os_str().encode_wide().chain([0]).collect()
+}
+pub fn can_run_admin(path: &Path) -> bool {
+    path.is_absolute()
+        && path
+            .extension()
+            .and_then(|v| v.to_str())
+            .is_some_and(|ext| {
+                ["exe", "com", "bat", "cmd", "lnk"]
+                    .iter()
+                    .any(|v| ext.eq_ignore_ascii_case(v))
+            })
+}
+
+pub fn run_admin(path: &Path) -> Result<(), String> {
+    if !can_run_admin(path) || !path.is_file() {
+        return Err("Select an application or executable shortcut.".into());
+    }
+    let file = wide(path);
+    let mut launch = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+        lpVerb: windows::core::w!("runas"),
+        lpFile: PCWSTR(file.as_ptr()),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    // Ask Windows for the registered elevation verb. No command line or
+    // fallback to an ordinary launch if the user declines.
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED)
+            .ok()
+            .map_err(|e| e.to_string())?;
+        let result = ShellExecuteExW(&mut launch);
+        CoUninitialize();
+        result.map_err(|e| {
+            if e.code() == windows::core::HRESULT::from_win32(ERROR_CANCELLED.0) {
+                "Administrator request cancelled.".to_owned()
+            } else {
+                format!("Windows could not run this item as administrator. {e}")
+            }
+        })
+    }
+}
+#[test]
+fn administrator_menu_targets() {
+    for p in [
+        r"C:\a & b.EXE",
+        r"C:\test.cmd",
+        r"C:\a.lnk",
+        r"C:\test.BAT",
+        r"C:\test.com",
+    ] {
+        assert!(can_run_admin(Path::new(p)));
+    }
+    for p in [
+        r"C:\x.exe.txt",
+        r"C:\folder",
+        r"C:\a.url",
+        "app.exe",
+        r"C:\x.pdf",
+    ] {
+        assert!(!can_run_admin(Path::new(p)));
+    }
 }
 pub fn open(p: &Path) -> Result<(), String> {
     let file = wide(p);
@@ -60,6 +127,14 @@ pub fn item(path: &Path, properties: bool) -> Result<(), String> {
         result
     }
 }
+pub(crate) fn known(id: &windows::core::GUID) -> Option<PathBuf> {
+    unsafe {
+        let p = SHGetKnownFolderPath(id, KF_FLAG_DONT_VERIFY, None).ok()?;
+        let path = PathBuf::from(OsString::from_wide(p.as_wide()));
+        CoTaskMemFree(Some(p.0.cast()));
+        path.is_absolute().then_some(path)
+    }
+}
 pub fn favorites() -> Vec<(&'static str, PathBuf)> {
     [
         ("Desktop", FOLDERID_Desktop),
@@ -71,12 +146,7 @@ pub fn favorites() -> Vec<(&'static str, PathBuf)> {
         ("Profile", FOLDERID_Profile),
     ]
     .into_iter()
-    .filter_map(|(name, id)| unsafe {
-        let p = SHGetKnownFolderPath(&id, KF_FLAG_DONT_VERIFY, None).ok()?;
-        let path = PathBuf::from(OsString::from_wide(p.as_wide()));
-        CoTaskMemFree(Some(p.0.cast()));
-        Some((name, path))
-    })
+    .filter_map(|(name, id)| Some((name, known(&id)?)))
     .collect()
 }
 pub type Drive = (PathBuf, bool, Option<(u64, u64)>, String);
@@ -168,9 +238,12 @@ impl Drop for Clip {
         }
     }
 }
-fn acquire() -> Result<Clip, String> {
+pub(crate) fn clipboard_owner() -> isize {
+    unsafe { GetActiveWindow().0 as isize }
+}
+fn acquire(owner: isize) -> Result<Clip, String> {
     for _ in 0..5 {
-        if unsafe { OpenClipboard(GetActiveWindow()) }.is_ok() {
+        if unsafe { OpenClipboard(HWND(owner as _)) }.is_ok() {
             return Ok(Clip);
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
@@ -187,12 +260,19 @@ pub(crate) fn encode(paths: &[PathBuf]) -> Vec<u16> {
     data.push(0);
     data
 }
+#[cfg(test)]
 pub fn copy_paths(paths: &[PathBuf]) -> Result<(), String> {
+    write_paths(paths, clipboard_owner(), clipboard_sequence()).map(|_| ())
+}
+pub fn write_paths(paths: &[PathBuf], owner: isize, expected: u32) -> Result<u32, String> {
     if paths.is_empty() {
         return Err("Select files first.".into());
     }
     let data = encode(paths);
-    let _clip = acquire()?;
+    let _clip = acquire(owner)?;
+    if clipboard_sequence() != expected {
+        return Err("Clipboard changed. Copy again.".into());
+    }
     unsafe {
         let mem = GlobalAlloc(GMEM_MOVEABLE, data.len() * 2).map_err(|e| e.to_string())?;
         let raw = GlobalLock(mem);
@@ -209,10 +289,14 @@ pub fn copy_paths(paths: &[PathBuf]) -> Result<(), String> {
             return Err(e.to_string());
         }
     }
-    Ok(())
+    Ok(clipboard_sequence())
+}
+pub(crate) fn has_files() -> bool {
+    // Query only the advertised format. Read the actual paths at activation.
+    unsafe { IsClipboardFormatAvailable(HDROP_FORMAT).is_ok() }
 }
 pub fn paste_paths() -> Result<Vec<PathBuf>, String> {
-    let _clip = acquire()?;
+    let _clip = acquire(0)?;
     unsafe {
         let h = HDROP(
             GetClipboardData(HDROP_FORMAT)

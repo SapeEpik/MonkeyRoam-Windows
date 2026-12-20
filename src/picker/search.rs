@@ -23,7 +23,8 @@ impl Search {
             Mode::Disk => {
                 filter.allowed_extensions = ["iso", "vhd", "vhdx"].map(String::from).into()
             }
-            Mode::Upload => {}
+            Mode::Application => filter.allowed_extensions = vec!["exe".into()],
+            Mode::Compare | Mode::Upload | Mode::Archive => {}
         }
         Self {
             filter,
@@ -48,7 +49,7 @@ impl Search {
                 egui::TextEdit::singleline(&mut self.filter.text)
                     .desired_width((ui.available_width() - 68.).max(60.))
                     .char_limit(1024)
-                    .hint_text("Search Orbit’s index  ·  Ctrl+P")
+                    .hint_text("Search the index  ·  Ctrl+P")
                     .margin(egui::vec2(8., 6.)),
             );
             if focus {
@@ -125,6 +126,7 @@ impl Search {
             );
             self.scroll = false;
         }
+        let terms = crate::index::highlight_terms(&self.filter);
         area.show_rows(ui, 46., hits.len(), |ui, range| {
             for n in range {
                 let hit = &hits[n];
@@ -153,11 +155,19 @@ impl Search {
                 text.min.x += 35.;
                 let name = hit.path.file_name().unwrap_or_default().to_string_lossy();
                 let parent = hit.path.parent().unwrap_or(Path::new("")).to_string_lossy();
-                view::bin_caption(
+                b.widget_info(|| {
+                    egui::WidgetInfo::selected(
+                        egui::WidgetType::SelectableLabel,
+                        true,
+                        n == self.selected,
+                        hit.path.display().to_string(),
+                    )
+                });
+                view::match_caption(
                     ui,
                     egui::Rect::from_min_max(text.min, egui::pos2(text.right(), r.center().y + 1.)),
                     &name,
-                    true,
+                    &terms,
                 );
                 view::bin_caption(
                     ui,

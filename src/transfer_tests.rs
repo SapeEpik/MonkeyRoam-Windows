@@ -488,3 +488,106 @@ fn cancel_while_paused_is_observed_before_resume() {
     empty(&dest);
     assert_eq!(fs::read(src).unwrap(), b"safe");
 }
+
+#[test]
+fn quota_checks_entire_batch_before_writing() {
+    let f = Fixture::new();
+    let dest = f.dir("out");
+    let inputs = [f.file("a", b"123"), f.file("b", b"456")];
+    let mut c = Control {
+        available_override: Some(5),
+        ..Default::default()
+    };
+    let r = run(&inputs, &dest, Policy::Fail, Mode::Copy, &c);
+    failed(&r);
+    assert!(r.errors[0].contains("Not enough space"));
+    assert_eq!(r.retry, inputs);
+    assert_eq!(c.scanned.load(SeqCst), 2);
+    empty(&dest);
+    c.available_override = Some(6);
+    success(&run(&r.retry, &dest, Policy::Fail, Mode::Copy, &c), 2);
+}
+#[test]
+fn skipped_roots_and_same_volume_renames_do_not_consume_quota() {
+    let f = Fixture::new();
+    let dest = f.dir("out");
+    f.file("out/a", b"keep");
+    let mut c = Control {
+        available_override: Some(1),
+        ..Default::default()
+    };
+    let inputs = [f.file("a", b"123"), f.file("b", b"4")];
+    let r = run(&inputs, &dest, Policy::Skip, Mode::Copy, &c);
+    success(&r, 1);
+    assert_eq!(r.skipped, 1);
+    c.available_override = Some(0);
+    success(
+        &run(
+            &[f.file("move", b"abc")],
+            &dest,
+            Policy::Fail,
+            Mode::Move,
+            &c,
+        ),
+        1,
+    );
+    assert_eq!(fs::read(dest.join("a")).unwrap(), b"keep");
+}
+#[test]
+fn capacity_handles_unknown_quota_and_overflow() {
+    let f = Fixture::new();
+    assert!(available(&f.0).is_some());
+    require_space(&f.0, 12, None).unwrap();
+    assert!(checked_bytes([u64::MAX, 1].into_iter()).is_err());
+}
+#[test]
+fn deep_paths_copy_and_rename_without_replacement() {
+    let f = Fixture::new();
+    let dest = f.dir(&"deep-name/".repeat(32));
+    let src = f.file("data", b"abc");
+    success(
+        &run(&[src], &dest, Policy::Fail, Mode::Copy, &Control::default()),
+        1,
+    );
+    let path = dest.join("renamed");
+    rename_file(&dest.join("data"), &path).unwrap();
+    assert_eq!(fs::read(path).unwrap(), b"abc");
+    let unc = format!(r"\\server\share\{}file", r"sub\".repeat(70));
+    let units = file_path(Path::new(&unc));
+    assert_eq!(
+        String::from_utf16(&units[..units.len() - 1]).unwrap(),
+        format!(r"\\?\UNC\{}", &unc[2..])
+    );
+}
+
+#[test]
+fn deep_source_and_destination_copy_tree_including_streams() {
+    let f = Fixture::new();
+    let src = f.dir(&format!("{}source", "deep-source/".repeat(26)));
+    let dest = f.dir(&"deep-dest/".repeat(32));
+    let file = src.join("unicode-Ø.txt");
+    fs::write(&file, b"payload").unwrap();
+    let ads = src.join("unicode-Ø.txt:extra");
+    let streams = fs::write(&ads, b"stream").is_ok();
+    success(
+        &run(
+            std::slice::from_ref(&src),
+            &dest,
+            Policy::Fail,
+            Mode::Copy,
+            &Control::default(),
+        ),
+        1,
+    );
+    assert_eq!(
+        fs::read(dest.join("source/unicode-Ø.txt")).unwrap(),
+        b"payload"
+    );
+    if streams {
+        assert_eq!(
+            fs::read(dest.join("source/unicode-Ø.txt:extra")).unwrap(),
+            b"stream"
+        );
+    }
+    assert_eq!(fs::read(file).unwrap(), b"payload");
+}

@@ -24,8 +24,44 @@ pub(super) fn item(ui: &Ui, r: Rect, key: egui::Id, t: &Tab, idx: usize) -> (Res
         zone.max.x = zone.max.x.min(r.left() + width + 48.);
         zone
     };
-    let click = ui.interact(r, key.with("row"), Sense::click());
+    let click = ui.interact(
+        r,
+        key.with("row"),
+        Sense::click() - Sense::focusable_noninteractive(),
+    );
     let file = ui.interact(grab, key, Sense::click_and_drag());
+    let row = &t.rows[idx];
+    let selected = t.selected.contains(&idx);
+    file.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::SelectableLabel,
+            true,
+            selected,
+            format!(
+                "{}, {}",
+                row.name,
+                if row.dir {
+                    "Folder".into()
+                } else {
+                    format!("{} {}", row.kind, details::size(row.len))
+                }
+            ),
+        )
+    });
+    ui.ctx().accesskit_node_builder(file.id, |node| {
+        node.set_role(egui::accesskit::Role::ListItem);
+        node.set_selected(selected);
+    });
+    ui.ctx()
+        .accesskit_node_builder(click.id, |node| node.set_hidden());
+    if file.has_focus() || click.has_focus() {
+        ui.painter().rect_stroke(
+            r,
+            5.,
+            Stroke::new(1.5_f32, accent()),
+            egui::StrokeKind::Inside,
+        );
+    }
     let response = file.union(click);
     // Remember the press even if a tooltip or the last marquee was still fading.
     let press = key.with(("pressed", t.revision));
@@ -52,9 +88,29 @@ pub(super) fn item(ui: &Ui, r: Rect, key: egui::Id, t: &Tab, idx: usize) -> (Res
     (response, started || raw)
 }
 pub(super) fn target(b: &Response, path: &Path) {
+    if crate::devices::virtual_path(path) {
+        return;
+    }
     if !b.contains_pointer() {
         return;
     }
+    mark_target(b, path)
+}
+// A nested horizontal strip can claim hover while its child scroll area
+// owns an active drag. Hit-test the clipped cell, including the release frame.
+pub(super) fn column_target(b: &Response, path: &Path) {
+    if b.contains_pointer()
+        || b.ctx.pointer_hover_pos().is_some_and(|p| {
+            b.interact_rect.contains(p)
+                && b.ctx
+                    .layer_id_at(p)
+                    .is_some_and(|l| l == b.layer_id || l.order == egui::Order::Tooltip)
+        })
+    {
+        mark_target(b, path);
+    }
+}
+fn mark_target(b: &Response, path: &Path) {
     b.ctx
         .data_mut(|d| d.insert_temp(target_key(), path.to_owned()));
     if b.ctx
@@ -250,4 +306,24 @@ pub(super) fn card(
                     );
                 });
         });
+}
+
+pub(super) fn offset(ui: &Ui, r: Rect, current: f32, horizontal: bool, internal: bool) -> f32 {
+    if !internal && ui.input(|i| i.raw.hovered_files.is_empty()) {
+        return current;
+    }
+    let Some(p) = ui.ctx().pointer_hover_pos().filter(|p| r.contains(*p)) else {
+        return current;
+    };
+    let (a, b) = if horizontal {
+        (p.x - r.left(), r.right() - p.x)
+    } else {
+        (p.y - r.top(), r.bottom() - p.y)
+    };
+    let speed = ((32. - b).max(0.) - (32. - a).max(0.)) * 24.;
+    if speed == 0. {
+        return current;
+    }
+    ui.ctx().request_repaint();
+    (current + speed * ui.input(|i| i.stable_dt.min(0.05))).max(0.)
 }

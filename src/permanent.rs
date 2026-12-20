@@ -17,34 +17,35 @@ pub(crate) struct Plan {
 
 pub(crate) fn review(tab: &Tab, ctx: &eframe::egui::Context) -> Dialog {
     let parent = tab.at.clone();
-    let selected: Vec<_> = tab
-        .selected
-        .iter()
-        .map(|&idx| {
-            let row = &tab.rows[idx];
-            Target {
-                path: row.path.clone(),
-                dir: row.dir,
-                modified: row.modified,
-                len: row.len,
-            }
-        })
-        .collect();
-    let names = selected
+    let rows = tab.rows.clone();
+    let indices: Vec<_> = tab.selected.iter().copied().collect();
+    let names = indices
         .iter()
         .take(12)
-        .map(|t| format!("• {}", t.path.display()))
+        .map(|t| format!("• {}", rows[*t].path.display()))
         .collect::<Vec<_>>()
         .join("\n");
-    let extra = if selected.len() > 12 {
-        format!("\n…and {} more", selected.len() - 12)
+    let extra = if indices.len() > 12 {
+        format!("\n…and {} more", indices.len() - 12)
     } else {
         String::new()
     };
-    let detail=format!("{} selected. This bypasses the Recycle Bin and cannot be undone. Selected folders include all contents, including hidden files.\n\n{names}{extra}",selected.len());
+    let detail=format!("{} selected. This bypasses the Recycle Bin and cannot be undone. Selected folders include all contents, including hidden files.\n\n{names}{extra}",indices.len());
     let (tx, rx) = mpsc::channel();
     let ctx = ctx.clone();
     std::thread::spawn(move || {
+        let selected: Vec<_> = indices
+            .iter()
+            .map(|&idx| {
+                let row = &rows[idx];
+                Target {
+                    path: row.path.clone(),
+                    dir: row.dir,
+                    modified: row.modified,
+                    len: row.len,
+                }
+            })
+            .collect();
         let _ = tx.send(Plan::prepare(parent, selected));
         ctx.request_repaint();
     });
@@ -92,6 +93,12 @@ impl Plan {
         Ok(Self { parent, roots })
     }
     pub(crate) fn execute(self) -> Result<(), String> {
+        self.execute_progress(|| {})
+    }
+    pub(crate) fn len(&self) -> usize {
+        self.roots.len()
+    }
+    pub(crate) fn execute_progress(self, completed: impl Fn()) -> Result<(), String> {
         // Check every selected root before the first deletion. Keep ancestors and
         // selected items open without sharing DELETE to prevent path substitution.
         let _pins = ancestors(&self.roots[0].0.path).map_err(|e| e.to_string())?;
@@ -112,6 +119,7 @@ impl Plan {
                     target.path.display()
                 )
             })?;
+            completed();
         }
         Ok(())
     }

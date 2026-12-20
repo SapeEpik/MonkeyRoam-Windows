@@ -42,7 +42,7 @@ fn register(path: &Path, key: &str) -> io::Result<()> {
         if state != REG_CREATED_NEW_KEY {
             let _ = RegCloseKey(h);
             return Err(io::Error::other(
-                "Orbit is already registered. Use Settings to update it.",
+                "MonkeyRoam is already registered. Use Settings to update it.",
             ));
         }
         let result = (|| -> io::Result<()> {
@@ -51,7 +51,7 @@ fn register(path: &Path, key: &str) -> io::Result<()> {
                 .ok_or_else(|| io::Error::other("Unsupported install path"))?;
             let command = format!("\"{exe}\" --uninstall");
             for (name, value) in [
-                ("DisplayName", "Orbit"),
+                ("DisplayName", "MonkeyRoam"),
                 ("Publisher", "Terminal Monkey"),
                 ("DisplayIcon", exe),
                 ("UninstallString", command.as_str()),
@@ -77,7 +77,8 @@ fn shortcut(path: &Path, link: &Path) -> io::Result<()> {
             let object: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
             object.SetPath(PCWSTR(wide(path).as_ptr()))?;
             let save: IPersistFile = object.cast()?;
-            let tmp = link.with_file_name(format!("Orbit-{:032x}.lnk", CoCreateGuid()?.to_u128()));
+            let tmp =
+                link.with_file_name(format!("MonkeyRoam-{:032x}.lnk", CoCreateGuid()?.to_u128()));
             save.Save(PCWSTR(wide(&tmp).as_ptr()), true)?;
             let result = fs::hard_link(&tmp, link);
             let _ = fs::remove_file(tmp);
@@ -89,7 +90,7 @@ fn shortcut(path: &Path, link: &Path) -> io::Result<()> {
 }
 fn install(path: &Path, link: &Path, key: &str, bytes: &[u8]) -> io::Result<()> {
     if link.try_exists()? || path.try_exists()? {
-        return Err(io::Error::other("Orbit or its shortcut already exists. Update in Settings or move the existing copy first."));
+        return Err(io::Error::other("MonkeyRoam or its shortcut already exists. Update in Settings or move the existing copy first."));
     }
     fs::create_dir_all(path.parent().unwrap())?;
     let mut file = fs::File::create_new(path)?;
@@ -113,10 +114,10 @@ fn run() -> Result<(), String> {
     if APP.is_empty() {
         return Err("Setup was built without a payload.".into());
     }
-    if !ask(&format!("Install Orbit {} for your account?\n\n{}\n\nSetup will add a Start menu shortcut. Your existing preferences will be kept.",env!("CARGO_PKG_VERSION"),path.display()),true){return Ok(())}
+    if !ask(&format!("Install MonkeyRoam {} for your account?\n\n{}\n\nSetup will add a Start menu shortcut. Your existing preferences will be kept.",env!("CARGO_PKG_VERSION"),path.display()),true){return Ok(())}
     install(&path, &shortcut, KEY, APP).map_err(|e| e.to_string())?;
     trust::manage(true);
-    if ask("Orbit is installed. Open it now?", true) {
+    if ask("MonkeyRoam is installed. Open it now?", true) {
         std::process::Command::new(path)
             .spawn()
             .map_err(|e| e.to_string())?;
@@ -136,10 +137,10 @@ fn main() {
 #[test]
 fn isolated_setup_and_existing_file_protection() {
     let id = unsafe { CoCreateGuid().unwrap().to_u128() };
-    let base = std::env::temp_dir().join(format!("Orbit setup {id}"));
-    let key = format!(r"Software\OrbitSetupTest{id}");
-    let path = base.join("Orbit.exe");
-    let link = base.join("Orbit.lnk");
+    let base = std::env::temp_dir().join(format!("MonkeyRoam setup {id}"));
+    let key = format!(r"Software\MonkeyRoamSetupTest{id}");
+    let path = base.join("MonkeyRoam.exe");
+    let link = base.join("MonkeyRoam.lnk");
     let data = if APP.is_empty() {
         b"fixture".as_slice()
     } else {

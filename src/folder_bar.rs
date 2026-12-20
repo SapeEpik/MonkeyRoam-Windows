@@ -4,7 +4,15 @@
 use super::*;
 
 const VIEWS: [&str; 5] = ["Details", "List", "Grid", "Columns", "Masonry"];
-const SORT: [&str; 4] = ["Name", "Size", "Modified", "Type"];
+const SORT: [&str; 7] = [
+    "Name",
+    "Size",
+    "Modified",
+    "Type",
+    "Duration",
+    "Resolution (MP)",
+    "Dimensions",
+];
 
 fn layout_icon(ui: &Ui, at: egui::Pos2, index: usize, tint: C) {
     let paint = ui.painter();
@@ -106,10 +114,21 @@ fn close(ui: &Ui) {
 }
 
 pub(super) fn bar(ui: &mut Ui, t: &mut Tab, preview: bool, split: bool) -> Option<Action> {
-    let w = ui.available_width().clamp(1., 534.);
+    controls(ui, t, preview, split, false)
+}
+pub(super) fn controls(
+    ui: &mut Ui,
+    t: &mut Tab,
+    preview: bool,
+    split: bool,
+    portable: bool,
+) -> Option<Action> {
+    let w = ui
+        .available_width()
+        .clamp(1., if portable { 252. } else { 534. });
     let (area, _) = ui.allocate_exact_size(vec2(w, 34.), Sense::hover());
     let labels = w >= 534.;
-    let all_views = w >= 412.;
+    let all_views = w >= if portable { 252. } else { 412. };
     let small = w < 220.;
     let mut action = None;
     let mut x = area.left();
@@ -118,7 +137,7 @@ pub(super) fn bar(ui: &mut Ui, t: &mut Tab, preview: bool, split: bool) -> Optio
         x += width;
         r
     };
-    if !small {
+    if !small && !portable {
         for (g, title, width, op) in [
             ("\u{e77f}", "Paste", 79., Action::Paste),
             ("\u{e8f4}", "New folder", 115., Action::Folder),
@@ -228,6 +247,9 @@ pub(super) fn bar(ui: &mut Ui, t: &mut Tab, preview: bool, split: bool) -> Optio
                 .suffix(" px"),
         );
     });
+    if portable {
+        return None;
+    }
     let toggles = [
         ("\u{e8a1}", "Preview", preview, Action::Preview),
         ("\u{e89f}", "Split view", split, Action::Split),

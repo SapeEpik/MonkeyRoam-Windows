@@ -206,32 +206,45 @@ fn plus_hit_targets_and_remote_forms() {
             );
         }
     };
-    for index in 0..2 {
+    for index in 0..3 {
         let mut a = App::start(&ctx, vec![HOME.into()], true);
+        if index == 2 {
+            a.personal.custom.home = [4, 1, 2, 3];
+        }
+        // Keep Network visible regardless of how many drives the host reports.
+        a.pc_collapsed = true;
         frame(&mut a, vec![]);
         let out = frame(&mut a, vec![]);
-        let mut plus = out
-            .shapes
-            .iter()
-            .filter_map(|s| match &s.shape {
-                egui::Shape::LineSegment {
-                    points: [a, b],
-                    stroke,
-                } if a.x > 150.
-                    && a.x < 230.
-                    && a.x == b.x
-                    && (b.y - a.y - 10.).abs() < 0.01
-                    && (stroke.width - 1.35).abs() < 0.01 =>
-                {
-                    Some(a.lerp(*b, 0.5))
-                }
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        plus.sort_by(|a, b| a.y.total_cmp(&b.y));
-        assert_eq!(plus.len(), 2);
+        // Click the right-hand control at each heading regardless of its artwork.
+        let plus = ["Favorites", "Network"].map(|title| {
+            let heading = locate(&out, title)
+                .into_iter()
+                .find(|pos| pos.x < 200.)
+                .unwrap_or_else(|| panic!("missing sidebar heading {title}"));
+            egui::pos2(210., heading.y)
+        });
         assert!(locate(&out, "Manage").is_empty() && locate(&out, "Orbit").is_empty());
-        click(&mut a, plus[index]);
+        let target = if index == 2 {
+            let title = locate(&out, "Network locations")[0];
+            let add = out
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Mesh(mesh)
+                        if mesh.calc_bounds().center().x > title.x
+                            && (mesh.calc_bounds().center().y - title.y).abs() < 3. =>
+                    {
+                        Some(mesh.calc_bounds().center())
+                    }
+                    _ => None,
+                })
+                .expect("inline network plus");
+            assert!(add.x - title.x < 130.);
+            add
+        } else {
+            plus[index]
+        };
+        click(&mut a, target);
         if index == 0 {
             assert!(a.favorites.visible);
             continue;

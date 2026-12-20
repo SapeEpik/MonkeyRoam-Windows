@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::*;
+#[path = "media_columns.rs"]
+pub(crate) mod media;
 use chrono::{Datelike, NaiveDate, NaiveDateTime};
 use std::{
     collections::HashMap,
@@ -113,6 +115,7 @@ impl Drop for Batch {
 }
 #[derive(Default)]
 pub struct Sizes {
+    pub(crate) media: media::Media,
     totals: HashMap<usize, Total>,
     refresh: HashMap<usize, Instant>,
     batch: Option<Batch>,

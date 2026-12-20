@@ -131,14 +131,29 @@ pub(super) fn header(app: &App, ctx: &Context, active: &Tab, modal: bool) -> Opt
                 ui.spacing_mut().item_spacing.x = 3.;
                 let w = ui.available_width();
                 icon(ui);
-                if app.bin.open {
-                    if cmd(ui, "\u{e72b}", "Back", 32., false).clicked() {
+                if app.appearance.is_some() {
+                    if explorer::tool(ui, "\u{e72b}", "Return to files", 32., false).clicked() {
+                        op = Some(Tab(app.panes[app.active]));
+                    }
+                    ui.weak("MonkeyRoam");
+                    drag(ui, ui.available_width());
+                    return;
+                }
+                if app.devices.active() || app.bin.active() || app.shelf.active() {
+                    if explorer::tool(ui, "\u{e72b}", "Back", 32., false).clicked() {
                         op = Some(Back);
                     }
-                    if cmd(ui, "\u{e72c}", "Refresh", 32., false).clicked() {
+                    if app.devices.active()
+                        && explorer::tool(ui, "\u{e72a}", "Forward", 32., false).clicked()
+                    {
+                        op = Some(Forward)
+                    }
+                    if (app.bin.active() || app.devices.active())
+                        && explorer::tool(ui, "\u{e72c}", "Refresh", 32., false).clicked()
+                    {
                         op = Some(Refresh);
                     }
-                    if cmd(
+                    if explorer::tool(
                         ui,
                         "\u{e700}",
                         "Toggle sidebar",
@@ -149,12 +164,21 @@ pub(super) fn header(app: &App, ctx: &Context, active: &Tab, modal: bool) -> Opt
                     {
                         op = Some(ToggleSidebar);
                     }
-                    ui.label("Recycle Bin");
+                    if explorer::tool(ui, "\u{e713}", "Settings   Ctrl+,", 32., false).clicked() {
+                        op = Some(Personalize);
+                    }
+                    ui.label(if app.devices.active() {
+                        "Portable devices"
+                    } else if app.shelf.active() {
+                        "Shelf"
+                    } else {
+                        "Recycle Bin"
+                    });
                     drag(ui, ui.available_width());
                     return;
                 }
                 if focus {
-                    if cmd(ui, "\u{e73f}", "Exit focus   F11", 145., true).clicked() {
+                    if explorer::tool(ui, "\u{e73f}", "Exit focus   F11", 145., true).clicked() {
                         op = Some(FocusMode);
                     }
                     drag(ui, ui.available_width());
@@ -167,7 +191,7 @@ pub(super) fn header(app: &App, ctx: &Context, active: &Tab, modal: bool) -> Opt
                     ("\u{e70f}", "Edit address   Ctrl+L", EditAddress),
                     ("\u{e700}", "Toggle sidebar   Ctrl+B", ToggleSidebar),
                 ] {
-                    if cmd(
+                    if explorer::tool(
                         ui,
                         g,
                         t,
@@ -217,7 +241,7 @@ pub(super) fn header(app: &App, ctx: &Context, active: &Tab, modal: bool) -> Opt
                 }
                 drag(ui, ui.available_width() - right - 3.);
                 for (g, t, a, on) in tools {
-                    if cmd(ui, g, t, 31., on).clicked() {
+                    if explorer::tool(ui, g, t, 31., on).clicked() {
                         op = Some(a);
                     }
                 }
@@ -493,6 +517,6 @@ mod tests {
         click(&mut a, &ctx, points[2], false);
         assert!(a.pc_collapsed);
         click(&mut a, &ctx, points[1], false);
-        assert!(a.shelf.open);
+        assert!(a.shelf.active());
     }
 }

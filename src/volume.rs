@@ -159,6 +159,8 @@ impl Volume {
                 Stats {
                     dir: true,
                     bytes: u.bytes,
+                    allocated: u.allocated.unwrap_or_default(),
+                    allocated_exact: u.allocated.is_some(),
                     files: u.files,
                     folders: u.folders,
                     skipped: u.skipped,
@@ -191,6 +193,16 @@ impl Volume {
     }
 }
 fn space_report(ui: &mut Ui, stats: &Stats, root: &Path) {
+    ui.horizontal_wrapped(|ui|{
+        ui.weak("Size on disk");
+        if stats.allocated_exact {
+            ui.colored_label(accent(),bytes(stats.allocated)).on_hover_text(size(stats.allocated));
+        }else{
+            ui.weak("Incomplete or unavailable");
+        }
+        ui.weak(format!("·  Logical size {}",bytes(stats.bytes)));
+    }).response.on_hover_text("Allocation includes compression and sparse files. Hard links can count more than once. Bars rank logical sizes.");
+    ui.weak("Bars show logical sizes for the files counted.");
     categories(ui, stats);
     for (heading, rows, files) in [
         ("Largest folders", &stats.largest_folders, false),
@@ -202,7 +214,6 @@ fn space_report(ui: &mut Ui, stats: &Stats, root: &Path) {
             ui.weak("No entries to show yet.");
             continue;
         }
-        let max = rows[0].1.max(1) as f64;
         for (name, size) in rows.iter().take(5) {
             ui.add_space(4.);
             let path = root.join(name);
@@ -241,14 +252,7 @@ fn space_report(ui: &mut Ui, stats: &Stats, root: &Path) {
                     .on_hover_text(path.display().to_string());
                 }
             }
-            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 3.), Sense::hover());
-            ui.painter()
-                .rect_filled(r, 2., Color32::from_white_alpha(12));
-            ui.painter().rect_filled(
-                egui::Rect::from_min_size(r.min, vec2(r.width() * (*size as f64 / max) as f32, 3.)),
-                2.,
-                accent(),
-            );
+            crate::progress::comparison(ui, *size, stats.bytes);
         }
     }
 }
@@ -373,6 +377,8 @@ impl App {
                                 let fs=if info.fs.is_empty(){"Filesystem unavailable"}else{&info.fs};
                                 ui.weak(format!("{}  ·  {}",info.kind,fs));
                                 if let Some((free,total))=info.capacity{
+                                    let (bar,_)=ui.allocate_exact_size(vec2(ui.available_width(),15.),Sense::hover());
+                                    crate::progress::drive(ui,bar,free,total,accent());
                                     egui::Grid::new("volume-stats").spacing(vec2(14.,5.)).show(ui,|ui|{
                                         for (key,n) in [("Used",total-free),("Free",free),("Capacity",total)]{
                                             ui.colored_label(if key=="Used"{accent()}else{muted()},key);
@@ -384,13 +390,13 @@ impl App {
                             });
                         });
                     });
-                }else if v.rx.is_some(){ui.horizontal(|ui|{ui.spinner();ui.label("Reading drive information…");});}
+                }else if v.rx.is_some(){ui.horizontal(|ui|{crate::progress::busy(ui);ui.label("Reading drive information…");});}
                 else{ui.label("Drive unavailable or busy. Check the connection and refresh.");}
                 ui.horizontal_wrapped(|ui|{
                     ui.strong("Where the space goes");
                     manage=ui.button("Index locations").clicked();
                     if let Some(start)=s.started{
-                        ui.spinner();
+                        crate::progress::busy(ui);
                         ui.weak(format!("Scanning · {}s",start.elapsed().as_secs()));
                         stop=ui.button("Stop").clicked();
                     }else if v.info.is_some(){

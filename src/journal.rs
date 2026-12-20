@@ -35,6 +35,8 @@ struct Prefs {
     wallpaper: Option<PathBuf>,
     #[serde(default)]
     folder_views: folder_views::FolderViews,
+    #[serde(default)]
+    file_apps: open_with::Defaults,
     graphite: bool,
     workers: u64,
 }
@@ -89,7 +91,7 @@ impl Store {
             .read(true)
             .write(true)
             .open(dir.join("writer.lock"))?;
-        file.try_lock().map_err(|_|invalid("Another Orbit window is using transfer history. Close that window and restart to enable transfers."))?;
+        file.try_lock().map_err(|_|invalid("Another file manager window is using transfer history. Close that window and restart to enable transfers."))?;
         Ok(Self { dir, _owner: file })
     }
     fn path(&self, id: u64) -> PathBuf {
@@ -256,6 +258,7 @@ impl App {
             self.release_route = p.release_route;
             self.wallpaper.path = p.wallpaper;
             self.folder_views = p.folder_views;
+            self.file_apps = p.file_apps;
             if self.personal.folder_layout.is_none() && self.personal.remember {
                 self.personal.folder_layout = self.folder_views.recent_layout();
             }
@@ -295,6 +298,7 @@ impl App {
                     release_route: self.release_route.clone(),
                     wallpaper: self.wallpaper.path.clone(),
                     folder_views: self.folder_views.clone(),
+                    file_apps: self.file_apps.clone(),
                     graphite: self.graphite,
                     workers: self.workers,
                 },
@@ -355,7 +359,7 @@ impl App {
         if r.committed.is_empty() || !r.errors.is_empty() || r.cancelled {
             return;
         }
-        let mut detail=String::from("Restores moves to the original path. Copies and cross-drive outputs are kept beside the destination in a new Orbit Undo folder. Changed or occupied paths stop undo.\n");
+        let mut detail=String::from("Restores moves to the original path. Copies and cross-drive outputs are kept beside the destination in a new MonkeyRoam Undo folder. Changed or occupied paths stop undo.\n");
         for (src, dst, _) in &r.committed {
             detail.push_str(&format!("\n{} → {}", src.display(), dst.display()));
         }
@@ -421,9 +425,9 @@ fn undo(rec: Record) -> io::Result<String> {
             continue;
         }
         if kept.is_none() {
-            let folder = rec
-                .dest
-                .join(format!("Orbit Undo {}-{}", rec.id, std::process::id()));
+            let folder =
+                rec.dest
+                    .join(format!("MonkeyRoam Undo {}-{}", rec.id, std::process::id()));
             fs::create_dir(&folder)?;
             kept = Some(folder);
         }

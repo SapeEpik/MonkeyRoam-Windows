@@ -61,3 +61,6 @@ dialog{background:#0b1121;border:1px solid var(--line);border-radius:14px;paddin
   .intro,.detail>div{min-width:0}
   .intro small{display:block}
 }
+
+.tabs{flex-wrap:wrap;justify-content:center;max-width:100%}
+.downloads code{overflow-wrap:anywhere}

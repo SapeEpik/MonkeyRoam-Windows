@@ -25,7 +25,7 @@ const REMOVE: &str = "--orbit-remove-publisher-trust";
 // Private property lives on the inserted store entry, not on the public DER.
 const OWNER_PROPERTY: u32 = CERT_FIRST_USER_PROP_ID + 0x421;
 const OWNER: &[u8] = b"Terminal Monkey/Orbit/LocalMachine/Root/v1";
-const EXTERNAL:&str="This certificate was installed outside Orbit or is managed by policy. Orbit will leave it in place. Contact the administrator who installed it.";
+const EXTERNAL:&str="This certificate was installed outside MonkeyRoam or is managed by policy. MonkeyRoam will leave it in place. Contact the administrator who installed it.";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum State {
@@ -181,7 +181,7 @@ impl Store {
             }
             _ => {
                 return Err(io::Error::other(
-                    "Certificate state changed or is not managed by Orbit. No changes made.",
+                    "Certificate state changed or is not managed by MonkeyRoam. No changes made.",
                 ))
             }
         }
@@ -190,8 +190,8 @@ impl Store {
 }
 fn prompt(change: Change, admin: bool) -> String {
     let title=match change {
-        Change::Add=>"Trust Terminal Monkey on this PC? This is optional.\n\nWindows will trust other software signed with this key for all users. Orbit will add the public code-signing certificate to Local Machine → Trusted Root Certification Authorities. Only continue on a PC you administer. Orbit and signed updates work without this change.",
-        Change::Remove=>"Remove Terminal Monkey trust from this PC?\n\nThis removes the certificate added by Orbit for all users. Windows may warn about Orbit and other software signed with this key. Orbit’s own signature checks remain active.",
+        Change::Add=>"Trust Terminal Monkey on this PC? This is optional.\n\nWindows will trust other software signed with this key for all users. MonkeyRoam will add the public code-signing certificate to Local Machine → Trusted Root Certification Authorities. Only continue on a PC you administer. MonkeyRoam and signed updates work without this change.",
+        Change::Remove=>"Remove Terminal Monkey trust from this PC?\n\nThis removes the certificate added by MonkeyRoam for all users. Windows may warn about MonkeyRoam and other software signed with this key. MonkeyRoam’s own signature checks remain active.",
     };
     let action = if admin {
         "Approve this change as administrator?"
@@ -263,7 +263,7 @@ pub fn manage(setup: bool) {
     if let Err(e) = review(setup) {
         ask(
             &format!(
-                "Optional certificate setup did not complete. Orbit remains available.\n\n{e}"
+                "Optional certificate setup did not complete. MonkeyRoam remains available.\n\n{e}"
             ),
             false,
         );
@@ -278,8 +278,8 @@ fn authorized(change: Change) -> io::Result<()> {
         return Ok(());
     }
     let (before,after,message)=match change{
-        Change::Add=>(State::Absent,State::Managed,"Windows now trusts Terminal Monkey on this PC. To remove this trust, open Orbit Settings → About and updates → Manage trust."),
-        Change::Remove=>(State::Managed,State::Absent,"Removed the Terminal Monkey certificate installed by Orbit."),
+        Change::Add=>(State::Absent,State::Managed,"Windows now trusts Terminal Monkey on this PC. To remove this trust, open MonkeyRoam Settings → About and updates → Manage trust."),
+        Change::Remove=>(State::Managed,State::Absent,"Removed the Terminal Monkey certificate installed by MonkeyRoam."),
     };
     if Store::root(false)?.state()? != before {
         return Err(io::Error::other(
@@ -372,7 +372,7 @@ mod tests {
     }
     #[test]
     fn marker_survives_reopen() {
-        let dir = std::env::temp_dir().join(format!("Orbit-cert-{:032x}", unsafe {
+        let dir = std::env::temp_dir().join(format!("MonkeyRoam-cert-{:032x}", unsafe {
             windows::Win32::System::Com::CoCreateGuid()
                 .unwrap()
                 .to_u128()

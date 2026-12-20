@@ -91,7 +91,7 @@ impl App {
             || self.batch.open
             || self.details.is_some()
             || self.context.is_some()
-            || self.shelf.open
+            || self.shelf.active()
             || self.search.open
             || self.workspaces.open
             || self.favorites.visible
@@ -126,6 +126,11 @@ impl App {
         let id = self.serial;
         let t = &mut self.tabs[i];
         let hidden = t.desktop_hidden;
+        let sort = if nav != Nav::Refresh && self.personal.remember {
+            self.folder_views.sorting(&path)
+        } else {
+            (t.sort, t.reverse)
+        };
         let Some(slot) = self.listings.reserve() else {
             if !automatic {
                 t.pending = None;
@@ -142,7 +147,9 @@ impl App {
         };
         t.request = Some(Request::new(id, path.clone(), nav, automatic));
         send(self.tx.clone(), ctx.clone(), move || {
-            let result = desktop::listing(&path, hidden).map_err(|e| e.to_string());
+            let result = desktop::listing(&path, hidden)
+                .map(|rows| crate::model::Listing::prepare(rows, sort))
+                .map_err(|e| e.to_string());
             drop(slot);
             Msg::Listed(id, path, nav, result)
         });

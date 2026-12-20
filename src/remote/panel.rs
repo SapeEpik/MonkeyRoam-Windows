@@ -95,7 +95,7 @@ impl Remote {
     fn form(&mut self, ui: &mut Ui) -> bool {
         if self.busy() {
             ui.horizontal(|ui| {
-                ui.spinner();
+                crate::progress::busy(ui);
                 ui.label("Connecting…");
             });
             ui.weak("Waiting for the server to respond.");
@@ -337,8 +337,10 @@ impl Remote {
             let total = p.total.load(Relaxed);
             let n = p.bytes.load(Relaxed);
             ui.horizontal(|ui| {
-                ui.spinner();
                 ui.label(&self.message);
+                if let Some(p) = crate::progress::percent(n, total) {
+                    ui.label(format!("{p}%"));
+                }
                 if n > 0 || total > 0 {
                     ui.label(format!("{} transferred", bytes(n)));
                     if ui.button("Cancel").clicked() {
@@ -346,9 +348,7 @@ impl Remote {
                     }
                 }
             });
-            if total > 0 {
-                ui.add(egui::ProgressBar::new((n as f32 / total as f32).min(1.)).show_percentage());
-            }
+            crate::progress::bar(ui, &self.message, n, total, true);
             return false;
         }
         if !self.message.is_empty() {
@@ -509,7 +509,7 @@ impl Remote {
             });
         }
         if self.picker.is_some() {
-            ui.spinner();
+            crate::progress::busy(ui);
             return;
         }
         ui.horizontal(|ui| {

@@ -28,6 +28,7 @@ pub(crate) fn local(path: &Path) -> std::io::Result<bool> {
 // Compare the raw listing on the worker. An unchanged folder needs no
 // FileRow allocation, date formatting, sorting or UI-thread equality pass.
 pub(super) fn unchanged(path: &Path, rows: &[FileRow]) -> std::io::Result<bool> {
+    let _mode = crate::cloud::expose_placeholders();
     use std::os::windows::fs::MetadataExt;
     let mut old = rows.iter();
     for entry in fs::read_dir(path)? {
@@ -55,21 +56,49 @@ impl App {
         if self.panes.iter().all(|&i| self.tabs[i].home()) {
             return;
         }
-        let interval = Duration::from_secs(3);
-        let remaining = interval.saturating_sub(self.scanned.elapsed());
+        // Providers can publish placeholder attributes after returning success.
+        // Keep normal polling for other panes and very large directories.
+        if self
+            .cloud_watch
+            .as_ref()
+            .is_some_and(|(start, _)| start.elapsed() >= Duration::from_secs(8))
+        {
+            self.cloud_watch = None;
+        }
+        let watching = |t: &Tab| {
+            t.rows.len() <= 4096
+                && self
+                    .cloud_watch
+                    .as_ref()
+                    .is_some_and(|(_, paths)| paths.contains(&t.at))
+        };
+        let regular = Duration::from_secs(3);
+        let interval = if self.panes.iter().any(|&i| watching(&self.tabs[i])) {
+            Duration::from_millis(750)
+        } else {
+            regular
+        };
+        let remaining = regular
+            .saturating_sub(self.scanned.elapsed())
+            .min(interval.saturating_sub(self.cloud_scanned.elapsed()));
         if !remaining.is_zero() {
             ctx.request_repaint_after(remaining);
             return;
         }
-        self.scanned = Instant::now();
-        ctx.request_repaint_after(interval);
+        self.cloud_scanned = Instant::now();
+        let regular_due = self.scanned.elapsed() >= regular;
+        if regular_due {
+            self.scanned = Instant::now();
+        }
+        ctx.request_repaint_after(interval.min(regular.saturating_sub(self.scanned.elapsed())));
         if self.busy
             || self.dialog.is_some()
             || self.context.is_some()
             || self.details.is_some()
             || self.batch.open
             || self.compare.open
-            || self.shelf.open
+            || self.devices.active()
+            || self.shelf.active()
             || self.drag.is_some()
             || self.transferring()
         {
@@ -77,7 +106,8 @@ impl App {
         }
         for &i in &self.panes {
             let tab = &mut self.tabs[i];
-            if browse::remote(&tab.at, &self.drives)
+            if (!regular_due && !watching(tab))
+                || browse::remote(&tab.at, &self.drives)
                 || tab.retry.is_some()
                 || tab.request.is_some()
                 || tab.unavailable
@@ -94,6 +124,7 @@ impl App {
             tab.scan = Some(id);
             let hidden = tab.desktop_hidden;
             let previous = tab.rows.clone();
+            let sort = (tab.sort, tab.reverse);
             send(self.tx.clone(), ctx.clone(), move || {
                 Msg::Snapshot(
                     id,
@@ -105,13 +136,13 @@ impl App {
                             return Ok(None);
                         }
                         let rows = desktop::listing(&path, hidden)?;
-                        Ok((rows != *previous).then_some(rows))
+                        Ok((rows != *previous).then(|| Listing::prepare(rows, sort)))
                     }),
                 )
             });
         }
     }
-    pub(super) fn snapshot(&mut self, id: u64, rows: std::io::Result<Option<Vec<FileRow>>>) {
+    pub(super) fn snapshot(&mut self, id: u64, rows: std::io::Result<Option<Listing>>) {
         let Some(i) = self.tabs.iter().position(|t| t.scan == Some(id)) else {
             return;
         };
@@ -124,7 +155,8 @@ impl App {
             || self.details.is_some()
             || self.batch.open
             || self.compare.open
-            || self.shelf.open
+            || self.devices.active()
+            || self.shelf.active()
             || self.drag.is_some()
             || self.transferring()
         {
@@ -143,11 +175,11 @@ impl App {
                 return;
             }
         };
-        if *tab.rows == rows {
+        if *tab.rows == rows.rows {
             return;
         }
         let edit = tab.address.clone();
-        tab.arrive(tab.at.clone(), Nav::Refresh, rows);
+        tab.install_listing(tab.at.clone(), Nav::Refresh, rows);
         tab.address = edit;
     }
 }

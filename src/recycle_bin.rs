@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::*;
+#[path = "bin_events.rs"]
+mod events;
 use bin_shell::{Entry, Request, Snapshot, Task};
 use egui::{vec2, Color32 as C, RichText, Ui};
 use std::collections::BTreeSet;
 
 #[derive(Default)]
 pub(super) struct Bin {
-    pub open: bool,
+    tab: TabState,
     rows: Vec<Entry>,
     visible: Vec<usize>,
     selected: BTreeSet<usize>,
@@ -16,7 +18,13 @@ pub(super) struct Bin {
     descending: bool,
     review: Option<Request>,
     pending: Option<Receiver<Result<Snapshot, String>>>,
+    needs_refresh: bool,
+    listener: Option<events::Listener>,
+    signature: Option<(i64, i64)>,
+    probe: Option<Receiver<Option<(i64, i64)>>>,
+    checked: Option<Instant>,
     message: String,
+    last_action: String,
     pub writing: bool,
 }
 fn date(value: u64) -> String {
@@ -35,9 +43,102 @@ impl Bin {
     pub fn reviewing(&self) -> bool {
         self.review.is_some()
     }
+    pub fn active(&self) -> bool {
+        self.tab == TabState::Active
+    }
+    pub fn has_tab(&self) -> bool {
+        self.tab != TabState::Closed
+    }
+    pub fn park(&mut self) {
+        if self.active() && !self.writing && !self.reviewing() {
+            self.listener = None;
+            self.tab = TabState::Background;
+        }
+    }
+    pub fn close(&mut self) {
+        if !self.writing && !self.reviewing() {
+            *self = Self::default();
+        }
+    }
+    pub fn refresh(&mut self, ctx: &Context, demo: bool) {
+        if demo {
+            return;
+        }
+        self.last_action.clear();
+        self.needs_refresh = self.reviewing() || self.pending.is_some();
+        if !self.needs_refresh {
+            self.start(ctx, None);
+        }
+    }
+    pub fn invalidate(&mut self) {
+        self.needs_refresh = self.has_tab();
+    }
+    fn observe(&mut self, signature: (i64, i64)) {
+        if self
+            .signature
+            .replace(signature)
+            .is_some_and(|old| old != signature)
+        {
+            self.invalidate();
+        }
+    }
+    fn watch(&mut self, ctx: &Context) {
+        if self
+            .listener
+            .get_or_insert_with(|| events::Listener::start(ctx))
+            .take()
+        {
+            self.invalidate();
+        }
+        let interval = std::time::Duration::from_secs(3);
+        if let Some(rx) = &self.probe {
+            match rx.try_recv() {
+                Ok(Some(s)) => self.observe(s),
+                Err(mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(interval);
+                    return;
+                }
+                _ => {}
+            }
+            self.probe = None;
+        }
+        let wait = self.checked.map_or(std::time::Duration::ZERO, |t| {
+            interval.saturating_sub(t.elapsed())
+        });
+        if !wait.is_zero() {
+            ctx.request_repaint_after(wait);
+            return;
+        }
+        self.checked = Some(Instant::now());
+        let (tx, rx) = mpsc::channel();
+        self.probe = Some(rx);
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            use windows::{
+                core::PCWSTR,
+                Win32::UI::Shell::{SHQueryRecycleBinW, SHQUERYRBINFO},
+            };
+            let mut info = SHQUERYRBINFO {
+                cbSize: std::mem::size_of::<SHQUERYRBINFO>() as u32,
+                ..Default::default()
+            };
+            let result = unsafe { SHQueryRecycleBinW(PCWSTR::null(), &mut info) }
+                .ok()
+                .map(|_| (info.i64NumItems, info.i64Size));
+            let _ = tx.send(result);
+            ctx.request_repaint();
+        });
+    }
     pub fn show(&mut self, ctx: &Context, demo: bool) {
+        if self.has_tab() {
+            if !self.active() {
+                self.tab = TabState::Active;
+                self.refresh(ctx, demo);
+            }
+            return;
+        }
         *self = Self {
-            open: true,
+            tab: TabState::Active,
             sort: 2,
             descending: true,
             ..Default::default()
@@ -78,8 +179,10 @@ impl Bin {
         let (tx, rx) = std::sync::mpsc::channel();
         self.pending = Some(rx);
         self.message.clear();
-        self.selected.clear();
-        self.anchor = None;
+        if self.writing {
+            self.selected.clear();
+            self.anchor = None;
+        }
         let ctx = ctx.clone();
         std::thread::spawn(move || {
             let _ = tx.send(bin_shell::run(request));
@@ -94,18 +197,39 @@ impl Bin {
                 Err(_) => Err("Operation interrupted. Refresh to check the bin.".into()),
             };
             self.pending = None;
-            self.writing = false;
+            let was_writing = std::mem::take(&mut self.writing);
+            // A refresh may reorder entries. Never transfer a selection to a
+            // different item at the same row or with the same original name.
+            let selected: std::collections::HashSet<_> = self
+                .selected
+                .iter()
+                .map(|&i| self.rows[i].clone())
+                .collect();
             match result {
                 Ok(data) => {
                     self.rows = data.entries;
-                    self.message = data.message;
+                    if was_writing {
+                        self.last_action = data.message;
+                    }
+                    self.message.clone_from(&self.last_action);
                 }
                 Err(e) => {
+                    if was_writing {
+                        self.last_action.clone_from(&e);
+                    }
                     self.rows.clear();
                     self.message = e;
                 }
             }
             self.rebuild();
+            if !selected.is_empty() {
+                self.selected.extend(
+                    self.visible
+                        .iter()
+                        .copied()
+                        .filter(|&i| selected.contains(&self.rows[i])),
+                );
+            }
         }
     }
     fn rebuild(&mut self) {
@@ -222,6 +346,15 @@ impl Bin {
     pub fn draw(&mut self, ui: &mut Ui, demo: bool, locked: bool) -> Option<Action> {
         let ctx = ui.ctx().clone();
         self.poll();
+        if !demo {
+            self.watch(&ctx);
+            if self.needs_refresh && self.pending.is_none() && !self.reviewing() {
+                // Shell notifications also follow our own restore/delete actions.
+                // Keep the outcome visible through this automatic refresh.
+                self.needs_refresh = false;
+                self.start(&ctx, None);
+            }
+        }
         let mut leave = false;
         let mut refresh = false;
         let mut task = None;
@@ -302,7 +435,7 @@ impl Bin {
                 task = Some(Task::Empty);
             }
             if busy {
-                ui.spinner();
+                crate::progress::busy(ui);
                 ui.label(if self.writing {
                     "Updating…"
                 } else {
@@ -458,17 +591,19 @@ impl Bin {
                             }
                         }
                         b.on_hover_text(values.join("\n")).context_menu(|ui| {
-                            if ui
-                                .add_enabled(can_change, egui::Button::new("Restore"))
-                                .clicked()
-                            {
+                            ui.set_width(290.);
+                            view::floating::header(ui, "delete", &values[0], "Recycle Bin");
+                            if view::floating::row(ui, "restore", "Restore", "", can_change) {
                                 task = Some(Task::Restore);
                                 ui.close_menu();
                             }
-                            if ui
-                                .add_enabled(can_change, egui::Button::new("Delete permanently…"))
-                                .clicked()
-                            {
+                            if view::floating::row(
+                                ui,
+                                "delete",
+                                "Delete permanently…",
+                                "",
+                                can_change,
+                            ) {
                                 task = Some(Task::Delete);
                                 ui.close_menu();
                             }
@@ -493,7 +628,7 @@ impl Bin {
             self.ask(t);
         }
         if refresh && !busy && self.review.is_none() {
-            self.show(&ctx, demo)
+            self.refresh(&ctx, demo)
         }
         self.confirmation(&ctx, demo);
         leave.then_some(Action::Back)
@@ -527,6 +662,118 @@ mod tests {
         );
         bin.ask(Task::Empty);
         assert_eq!(bin.review.take().unwrap().targets.len(), 7);
+    }
+    #[test]
+    fn refresh_survives_pending_load_and_external_changes() {
+        let ctx = Context::default();
+        let mut bin = Bin::default();
+        bin.show(&ctx, true);
+        let (tx, rx) = mpsc::channel();
+        bin.pending = Some(rx);
+        bin.refresh(&ctx, false);
+        tx.send(Ok(Snapshot {
+            entries: vec![],
+            message: String::new(),
+        }))
+        .unwrap();
+        bin.poll();
+        assert!(bin.needs_refresh && bin.pending.is_none());
+        bin.needs_refresh = false;
+        bin.observe((1, 10));
+        bin.observe((1, 10));
+        assert!(!bin.needs_refresh);
+        bin.observe((1, 11));
+        assert!(bin.needs_refresh);
+        bin.close();
+        assert!(!bin.needs_refresh);
+    }
+    #[test]
+    fn refresh_tracks_the_original_item_even_with_duplicate_names() {
+        let mut bin = Bin::default();
+        bin.show(&Context::default(), true);
+        let original = bin.rows[1].clone();
+        let mut other = original.clone();
+        other.id = vec![99];
+        let (tx, rx) = std::sync::mpsc::channel();
+        bin.pending = Some(rx);
+        tx.send(Ok(Snapshot {
+            entries: vec![original, other],
+            message: String::new(),
+        }))
+        .unwrap();
+        bin.poll();
+        assert_eq!(bin.selected, BTreeSet::from([0]));
+        bin.ask(Task::Delete);
+        bin.close();
+        assert!(bin.active() && bin.reviewing());
+    }
+    #[test]
+    fn bin_tab_switches_without_changing_folder_tabs() {
+        let ctx = Context::default();
+        view::theme(&ctx);
+        let mut a = App::start(&ctx, vec![HOME.into()], true);
+        a.act(Action::OpenBin, &ctx);
+        a.bin.filter = "Launch".into();
+        a.bin.rebuild();
+        a.bin.select(0, false, false);
+        a.act(Action::OpenBin, &ctx);
+        let frame = |a: &mut App, events| {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        vec2(1250., 800.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| a.draw(ctx),
+            )
+        };
+        let click = |a: &mut App, title: &str, button| {
+            frame(a, vec![]);
+            let out = frame(a, vec![]);
+            let pos = out
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == title && t.pos.y < 92. => {
+                        Some(t.pos + t.galley.size() * 0.5)
+                    }
+                    _ => None,
+                })
+                .min_by(|p, q| p.y.total_cmp(&q.y))
+                .expect("tab title");
+            for pressed in [true, false] {
+                frame(
+                    a,
+                    vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button,
+                            pressed,
+                            modifiers: Default::default(),
+                        },
+                    ],
+                );
+            }
+        };
+        use egui::PointerButton::{Middle, Primary};
+        click(&mut a, "Home", Primary);
+        assert!(a.bin.has_tab() && !a.bin.active());
+        a.open_personalization();
+        a.personal.ascii_bars = false;
+        click(&mut a, "Recycle Bin", Primary);
+        assert!(a.bin.active() && a.parked_settings.is_some());
+        assert_eq!(a.bin.filter, "Launch");
+        assert_eq!(a.bin.selected, BTreeSet::from([1]));
+        click(&mut a, "Settings", Primary);
+        assert!(a.appearance.is_some() && !a.personal.ascii_bars);
+        click(&mut a, "Recycle Bin", Middle);
+        assert!(!a.bin.has_tab() && a.appearance.is_some());
+        assert_eq!(a.tabs.len(), 1);
+        assert!(a.tabs[0].home());
     }
     #[test]
     fn bin_opens_inside_orbit_and_cancel_preserves_items() {
@@ -568,7 +815,7 @@ mod tests {
         assert!(a.bin.reviewing() && a.dialog.is_none());
         let _ = ctx.run(input(None), |ctx| a.draw(ctx));
         let _ = ctx.run(input(Some(Key::Escape)), |ctx| a.draw(ctx));
-        assert!(a.bin.open && !a.bin.reviewing() && !a.bin.writing);
+        assert!(a.bin.active() && !a.bin.reviewing() && !a.bin.writing);
         assert_eq!(a.bin.rows.len(), 7);
     }
 }
