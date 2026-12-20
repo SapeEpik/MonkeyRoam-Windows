@@ -113,6 +113,84 @@ fn switch(ui: &mut Ui, title: &str, hint: &str, on: &mut bool) {
         }
     });
 }
+fn licensing(ui: &mut Ui) {
+    group(ui, |ui| {
+        ui.collapsing("Mozilla Public License 2.0 (MPL-2.0)", |ui| {
+            ui.label("Orbit’s source code is available under the Mozilla Public License.");
+            ui.hyperlink_to(
+                "Source and license",
+                "https://sapeepik.github.io/Orbit-Windows/#license",
+            );
+            egui::ScrollArea::vertical()
+                .id_salt("mpl-text")
+                .max_height(280.)
+                .show(ui, |ui| {
+                    ui.add(
+                        egui::Label::new(include_str!("../LICENSE"))
+                            .wrap()
+                            .selectable(true),
+                    );
+                });
+        });
+        ui.separator();
+        ui.collapsing("Orbit branding policy", |ui| {
+            ui.hyperlink_to(
+                "Branding policy online",
+                "https://sapeepik.github.io/Orbit-Windows/#branding",
+            );
+            for line in include_str!("../TRADEMARK.md").lines().skip(1) {
+                if let Some(title) = line.strip_prefix("## ") {
+                    ui.strong(title);
+                } else if !line.is_empty() {
+                    let mut text = line.to_owned();
+                    // The policy has inline Markdown links. Show their labels in the offline copy.
+                    while let Some(start) = text.find('[') {
+                        let Some((label, link)) = text[start + 1..].split_once("](") else {
+                            break;
+                        };
+                        let Some((_, rest)) = link.split_once(')') else {
+                            break;
+                        };
+                        text = format!("{}{label}{rest}", &text[..start]);
+                    }
+                    ui.add(egui::Label::new(text).wrap().selectable(true));
+                }
+            }
+        });
+    });
+}
+
+#[test]
+fn offline_license_and_branding_fit_narrow_settings() {
+    let ctx = egui::Context::default();
+    ctx.memory_mut(|m| m.set_everything_is_visible(true));
+    let frame = ctx.run(
+        egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(360., 2200.))),
+            ..Default::default()
+        },
+        |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let width = ui.available_width();
+                licensing(ui);
+                assert!(ui.min_rect().width() <= width + 1.);
+            });
+        },
+    );
+    let text: String = frame
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some(t.galley.text()),
+            _ => None,
+        })
+        .collect();
+    assert!(text.contains("Mozilla Public License Version 2.0"));
+    assert!(text.contains("Building and distributing a fork"));
+    assert!(text.contains("orbit@terminalmonkey.sh"));
+    assert!(!text.contains("]("));
+}
+
 fn logo(ui: &mut Ui) {
     let icon = crate::view::orbit_icon(ui, 64.);
     ui.image((icon.id(), vec2(64., 64.)));
@@ -329,6 +407,7 @@ impl App {
                 .selectable(true),
             );
         });
+        licensing(ui);
         ui.label("Network and file locations");
         group(ui, |ui| {
             row(
