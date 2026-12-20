@@ -44,3 +44,9 @@ footer{min-height:114px;flex-wrap:wrap}
 dialog{background:#0b1121;border:1px solid var(--line);border-radius:14px;padding:0;max-width:96vw}dialog img{max-width:95vw;max-height:88vh;display:block}dialog::backdrop{background:#020713ed}dialog button{bottom:auto;top:10px}
 @media(max-width:980px){.hero,.detail{grid-template-columns:1fr;gap:38px}.intro{max-width:660px}.intro p{max-width:55ch}h1{font-size:84px}.grid{grid-template-columns:1fr}.detail{margin-top:42px}.keys{gap:12px}.tour{max-width:760px;margin:auto}.detail div{grid-row:1}section{padding:44px 0}}
 @media(max-width:620px){nav,footer{font-size:13px;gap:13px;min-height:68px}.brand{gap:4px;font-size:19px}.brand img{width:32px;height:32px}.git{display:none}.tabs{gap:0;flex-wrap:wrap;justify-content:center}.tabs button{padding:7px 6px;font-size:12px}.hero{padding:38px 0 22px}.actions a{font-size:14px;padding:11px 13px}figure img,.detail img{border-radius:10px}figcaption{min-height:4.5em}footer{padding:22px 0}footer strong{width:100%}}
+
+.downloads{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:18px;margin:26px 0}
+.downloads article{display:flex;flex-direction:column}
+.downloads .actions{margin:auto 0 0;padding-top:24px}
+.downloads .actions a{text-align:center;flex:1}
+#download>p{max-width:84ch}

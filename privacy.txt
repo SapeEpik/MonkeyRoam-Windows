@@ -1,5 +1,5 @@
 Privacy policy for Orbit Windows File Manager
-Terminal Monkey | Microsoft Store edition | 20 December 2026
+Terminal Monkey | Windows desktop editions | 20 December 2026
 
 Orbit runs on your Windows PC. You can use local file management without an Orbit account. Orbit does not send your files, search index or usage analytics to Terminal Monkey. Orbit does not sell personal information or use it for advertising.
 
@@ -15,6 +15,9 @@ Network connections
 When you access a share, index a network location or connect to a remote server, the service can receive your IP address, account and authentication information, file requests and transferred content. Your cloud sync provider may download or upload files as you access or change them. Windows, Microsoft Store, other apps and remote providers handle data under their own privacy policies.
 
 Saved remote shortcuts can include a server address, username, port, paths, protocol and SSH host fingerprint. Orbit does not save passwords, private key contents or passphrases in these shortcuts. Windows may remember network credentials if you allow it. Prefer SFTP, HTTPS or FTPS. Unencrypted connections can expose credentials and files to others on the network.
+
+Updates
+The GitHub edition contacts GitHub when you check for or download updates. GitHub and its download providers receive normal web request information including your IP address and the requested release or file. The updater identifies the Orbit version and does not require GitHub credentials. Microsoft Store handles updates for the Store edition.
 
 Your controls
 Use Forget shortcut to remove a saved remote profile. Removing a shortcut does not remove Windows credentials or data on the server. Manage saved Windows credentials in Credential Manager. Use Index locations to change what Orbit scans. To erase the index, stop the indexer, close Orbit and remove the index-v2 folder from Orbit's local data.

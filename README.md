@@ -6,13 +6,22 @@
   <p><a href="https://sapeepik.github.io/Orbit-Windows/">Visit the website</a> · <a href="#keyboard-shortcuts">Keyboard shortcuts</a> · <a href="privacy.txt">Privacy</a> · <a href="https://github.com/SapeEpik/Orbit-Windows/issues">Report an issue</a></p>
 </div>
 
+## Download Orbit 0.12.4
+
+| Windows | x64 · Intel and AMD | ARM64 · Windows on Arm |
+| --- | --- | --- |
+| **Installer** | [Orbit-setup.exe](https://github.com/SapeEpik/Orbit-Windows/releases/download/v0.12.4/Orbit-setup.exe) | [Orbit-arm64-setup.exe](https://github.com/SapeEpik/Orbit-Windows/releases/download/v0.12.4/Orbit-arm64-setup.exe) |
+| **Portable** | [Orbit.exe](https://github.com/SapeEpik/Orbit-Windows/releases/download/v0.12.4/Orbit.exe) | [Orbit-arm64.exe](https://github.com/SapeEpik/Orbit-Windows/releases/download/v0.12.4/Orbit-arm64.exe) |
+
+Choose **Installer** for a Start menu shortcut or **Portable** to run Orbit directly. Both editions save preferences locally. If you’re unsure, check **Settings → System → About → System type** in Windows.
+
+These builds are signed with Terminal Monkey’s private code-signing certificate. Windows may show a SmartScreen warning. Installing the certificate is optional and affects all users of the PC. You can decline it and still use Orbit and its signed updates.
+
+[SHA-256 checksums](https://github.com/SapeEpik/Orbit-Windows/releases/download/v0.12.4/SHA256SUMS.txt) · [Privacy](https://github.com/SapeEpik/Orbit-Windows/blob/main/privacy.txt) · [Report a problem](https://github.com/SapeEpik/Orbit-Windows/issues/new)
+
+[Release notes and verification instructions](https://github.com/SapeEpik/Orbit-Windows/releases/tag/v0.12.4) · Windows 10 version 2004 or later and Windows 11
+
 ![Orbit Home showing favorites, cloud locations and drive usage](images/preview.png)
-
-## Get Orbit
-
-The first Microsoft Store release is in certification. We’ll add the download link here when it’s available. Orbit is free and supports Windows 10 version 2004 or later and Windows 11 on x64 and ARM64.
-
-This repository hosts the website, documentation and issue tracker for Orbit by Terminal Monkey.
 
 ## A quick tour
 
