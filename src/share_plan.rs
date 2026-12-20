@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Local SMB changes. Preparation is read-only. Only a reviewed plan can publish.
 use crate::metadata;
 use std::path::{Component, PathBuf, Prefix};

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! One atomic file per job. Loading always reconstructs terminal records,
 //! never executable work. A separate confirmation creates a new job.
 use super::*;

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! A UI deadline does not guarantee that the Windows redirector has stopped.
 //! Keep even expired workers charged against the global limit until they exit.
 //! Never join, enumerate folders, resolve hosts or request credentials on the UI.

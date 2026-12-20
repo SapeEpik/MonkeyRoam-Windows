@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 use super::*;
 #[path = "settings_blur.rs"]
 mod settings_blur;

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! One per-user background process. Name and space queries share the local pipe.
 //! Configuration changes use the user's atomic settings file.
 use super::*;

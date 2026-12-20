@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Native transfer integration tests. Every path, including junction targets,
 //! lives inside a fresh, exclusively-created fixture.
 use crate::transfer::*;

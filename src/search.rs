@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Recursive filename search. Each run owns a bounded channel; replacing the
 //! receiver invalidates every pending response from the previous worker.
 use super::{bytes, App, Nav};

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Windows compositor blur. Never read or cache the user's desktop.
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::{

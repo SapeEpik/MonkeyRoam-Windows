@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 use super::*;
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Page {

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Roll back only entries created by this staging transaction. Never trust a
 //! name, extension, old journal, or directory scan as proof of ownership.
 use super::{checked, invalid, pin_dir};

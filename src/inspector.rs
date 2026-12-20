@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Single-item inspector. Each opening owns a fresh scan channel.
 use super::*;
 use crate::metadata::{self, Stats};

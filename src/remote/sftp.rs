@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! SFTP v3 on an authenticated SSH channel. Orbit calls this adapter on its
 //! blocking remote worker. Each session has a private runtime and pinned host.
 use super::{valid_name, Client, Config, Entry, MAX_ENTRIES};

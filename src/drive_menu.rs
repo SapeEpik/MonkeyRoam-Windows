@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Location popup shared by Home cards and sidebar drives. Windows controls safe ejection. Hiding an entry affects the current sidebar only.
 use super::{egui, network, shell, view, App, Nav, Policy, Tab};
 use egui::{vec2, Color32, Context, Key, Pos2, Sense};

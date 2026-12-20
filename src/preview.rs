@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Selection-scoped previews. Worker replies contain owned data, never source handles.
 use super::*;
 use egui::{RichText, Ui};

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! User-saved SMB references. Validation and persistence are deliberately
 //! offline. Credentials stay in the Windows connection dialog.
 #[path = "connect.rs"]

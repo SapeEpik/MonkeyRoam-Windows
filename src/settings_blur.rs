@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Frost the already painted Orbit surface. No desktop capture or CPU readback.
 use eframe::{
     egui, egui_glow,

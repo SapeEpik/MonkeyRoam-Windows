@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Per-folder sorting. Older records also carry the last layout for migration.
 use crate::model::Tab;
 use serde::{Deserialize, Serialize};

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Orbit share management and read-only filesystem permissions.
 #[path = "share_editor.rs"]
 mod editor;

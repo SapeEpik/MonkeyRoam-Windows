@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Windows storage actions. Never initialize, format or force a dismount.
 use super::*;
 use std::os::windows::ffi::OsStrExt;

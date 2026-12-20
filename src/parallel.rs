@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Parallelize the regular files of a single staged root. Publication, rollback,
 //! retry and undo remain per-root operations in the caller.
 use super::{checked, invalid, native_copy, pin_dir, source_file, Control, Entry};

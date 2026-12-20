@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! A single row of folder controls. The view and sort menus stay available
 //! even when the preview leaves very little room for a split pane.
 use super::*;

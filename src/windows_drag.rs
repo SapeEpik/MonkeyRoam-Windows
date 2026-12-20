@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Windows Shell file exchange. The window backend supplies CF_HDROP on input.
 //! All outgoing Shell objects stay on the OLE apartment of the window thread.
 use super::*;

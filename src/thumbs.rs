@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Small, per-context thumbnail cache. No disk cache or cloud requests.
 use super::*;
 use std::collections::{HashMap, HashSet};

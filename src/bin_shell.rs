@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Windows Recycle Bin. Shell objects never leave the worker's STA.
 use std::{collections::HashSet, os::windows::ffi::OsStrExt, path::Path};
 use windows::{

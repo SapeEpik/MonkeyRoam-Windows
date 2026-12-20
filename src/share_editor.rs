@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! In-panel editor. No Windows dialog and no mutation until explicit review.
 use super::*;
 use crate::share_plan::{Draft, Plan, Rights};

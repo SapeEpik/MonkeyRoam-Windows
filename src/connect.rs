@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! SMB credentials stay with Windows. Remote protocols use the session panel.
 use super::valid_unc;
 use eframe::egui::{self, Color32 as C, Context, RichText};

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Virtualized file layouts. Geometry depends on viewport and index only:
 //! thumbnails never reflow the grid or shift a selection under the pointer.
 use super::*;

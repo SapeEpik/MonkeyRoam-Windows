@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Same-folder batch renames. Never rename through a stale file path.
 //! Freeze proposals at review, then reopen and verify every checked source
 //! before applying any change. Windows renames the exact verified handles.

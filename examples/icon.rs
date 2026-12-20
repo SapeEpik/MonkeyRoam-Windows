@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Regenerate the Windows and in-app icon with cargo run --release --example icon.
 use image::{
     codecs::ico::{IcoEncoder, IcoFrame},

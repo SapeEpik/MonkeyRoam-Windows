@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Independent, revision-aware index requests for a picker. Never changes the main search.
 use super::*;
 

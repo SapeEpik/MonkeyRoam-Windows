@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Read-only recursive comparison. Linked navigation maps paths relative to
 //! two fixed roots, independently of comparison results or file transfers.
 use super::{bytes, model, send, App, Msg, Nav};

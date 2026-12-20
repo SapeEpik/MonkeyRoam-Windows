@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 #![windows_subsystem = "windows"]
 #[path = "../src/deployment.rs"]
 mod deployment;

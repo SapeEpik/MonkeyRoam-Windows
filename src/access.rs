@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Read-only DACL view of the selected object. Preserve Windows ACE order.
 //! Only simple allow and deny entries applying to the object are shown.
 //! No effective-access calculation, group expansion, conditional/object ACEs,

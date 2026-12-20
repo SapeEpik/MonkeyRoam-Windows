@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 use super::*;
 use bin_shell::{Entry, Request, Snapshot, Task};
 use egui::{vec2, Color32 as C, RichText, Ui};

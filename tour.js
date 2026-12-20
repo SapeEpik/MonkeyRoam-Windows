@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 const tabs = document.querySelectorAll('[data-shot]');
 const viewer = document.querySelector('dialog');
 const large = viewer.querySelector('img');

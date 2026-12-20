@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 use super::*;
 const GAP: f32 = 10.;
 const MIN_PANE: f32 = 212.;

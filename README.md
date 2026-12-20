@@ -2,7 +2,7 @@
   <img src="images/orbit.png" width="100" alt="">
   <h1>Orbit Windows File Manager</h1>
   <p>Browse two folders side by side, search across drives and preview files in place.</p>
-  <p><strong>Free for Windows 10 &amp; 11 · x64 and ARM64 · Built in Rust</strong></p>
+  <p><strong>Free for Windows 10 &amp; 11 · x64 and ARM64 · Built in Rust</strong> · <a href="LICENSE">MPL-2.0</a></p>
   <p><a href="https://sapeepik.github.io/Orbit-Windows/">Visit the website</a> · <a href="#build-from-source">Build from source</a> · <a href="#keyboard-shortcuts">Keyboard shortcuts</a> · <a href="privacy.txt">Privacy</a> · <a href="https://github.com/SapeEpik/Orbit-Windows/issues">Report an issue</a></p>
 </div>
 
@@ -91,6 +91,12 @@ cargo build --release --locked --bin Orbit
 For ARM64 cross-compilation, install the ARM64 MSVC tools and a compatible C compiler for native dependencies. Add the target with `rustup target add aarch64-pc-windows-msvc` and pass `--target aarch64-pc-windows-msvc` to the build command.
 
 Explore the [Cargo manifest](Cargo.toml), [application modules](src/), [updater](src/updater.rs) and [signature verification](src/signing.rs). Local builds are unsigned. This snapshot excludes publisher signing tools, private keys and Microsoft Store submission files.
+
+## License and branding
+
+Orbit’s source code is licensed under the [Mozilla Public License 2.0 (MPL-2.0)](LICENSE). You can use, modify and distribute the code, including commercially. If you distribute a build, tell recipients where to get the corresponding MPL-covered source, including your changes to covered files. Keep the required notices intact.
+
+The [branding policy](TRADEMARK.md) covers the Orbit name, planet logo and Terminal Monkey identity. You can share unchanged official releases with their branding intact. Give distributed forks a distinct name and icon. Third-party components retain their own licenses.
 
 ## Support
 

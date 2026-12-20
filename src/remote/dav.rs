@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! WebDAV responses are data. Never follow a server-supplied link with credentials.
 use super::{valid_name, Client, Config, Entry, MAX_ENTRIES};
 use percent_encoding::percent_decode_str;

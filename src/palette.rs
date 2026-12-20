@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 use super::{accent, egui, install_style, Context, Stroke, C};
 use std::cell::Cell;
 

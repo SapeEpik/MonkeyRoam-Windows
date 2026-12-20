@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Network directory requests have their own budget, independent of local panes,
 //! background capacity probes and file transfers.
 use super::*;

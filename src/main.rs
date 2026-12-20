@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 mod access;
 mod archive;

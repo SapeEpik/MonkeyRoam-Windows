@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Optional machine-wide publisher trust. The helper accepts only a fixed action.
 //! It never accepts a path, store or certificate argument.
 use crate::{

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Home workspace, shared scenic background and location shortcuts.
 use super::*;
 use chrono::Timelike;

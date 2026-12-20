@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! The Startup shortcut belongs to the interactive Windows user.
 use super::*;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};

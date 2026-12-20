@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Window-local references. Only a separate, confirmed copy writes to disk.
 use super::*;
 

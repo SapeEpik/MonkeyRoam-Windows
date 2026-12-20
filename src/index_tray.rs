@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Windows notification area, owned exclusively by the per-user worker.
 use super::*;
 use windows::{

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 use crate::model::Tab;
 use eframe::egui::{Context, Event, Key};
 use std::time::Duration;

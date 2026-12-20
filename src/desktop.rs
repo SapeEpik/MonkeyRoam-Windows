@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Windows projects the user's redirected Desktop and Public Desktop together.
 //! Keep physical paths for opening, copying and inspecting shared entries.
 use super::*;

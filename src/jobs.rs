@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Checkpointed FIFO. Only one transfer mutates the filesystem at a time.
 use super::*;
 use std::sync::atomic::Ordering;

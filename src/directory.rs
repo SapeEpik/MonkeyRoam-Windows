@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Directory queries return lengths, allocation and attributes in one call per batch.
 //! Attribute writes deliberately keep the separate per-item verified handle traversal.
 use super::*;

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Keyboard command palette. Every command uses the same actions as the main UI.
 use super::*;
 

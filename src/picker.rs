@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Shared local file and folder selection. The parent form owns all side effects.
 mod search;
 const PICTURES: &[&str] = &["jpg", "jpeg", "jfif", "png", "bmp", "gif", "ico", "webp"];

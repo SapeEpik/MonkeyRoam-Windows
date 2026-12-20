@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Settings and Help share this read-only reference.
 use super::*;
 use egui::{FontId, Sense};

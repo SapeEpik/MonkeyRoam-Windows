@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Simulate window moves without changing Windows display settings.
 use super::*;
 use egui::{pos2, vec2, FullOutput, PointerButton, RawInput, Rect, Shape};

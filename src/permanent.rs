@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Permanent deletion for explicitly reviewed items in one directory.
 use super::*;
 use crate::{model::Tab, Change, Dialog};

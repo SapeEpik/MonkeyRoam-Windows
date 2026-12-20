@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Explicit opt-in only. This test replaces the desktop clipboard.
 use super::*;
 use windows::{

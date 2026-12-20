@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 use super::{valid_name, Client, Config, Entry, MAX_ENTRIES};
 // Passive FTP / explicit FTPS. No implicit upgrade, redirects, host trust
 // exceptions or authentication fallback. Never put a server reply in an

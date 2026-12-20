@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 use super::*;
 use crate::search::Kind;
 pub(crate) const LIMIT: usize = 500;

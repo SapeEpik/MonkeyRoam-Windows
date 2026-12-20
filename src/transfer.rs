@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Windows transfers: preflight the full selection, then commit one root at a time.
 //! A conflicting directory is one item, never a request to merge its contents.
 #[path = "parallel.rs"]

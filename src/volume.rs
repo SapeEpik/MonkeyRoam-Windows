@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Drive capacity and indexing are independent. Full scans remain available on demand.
 use super::*;
 use std::os::windows::ffi::OsStrExt;

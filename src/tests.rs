@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 use super::*;
 use std::time::{SystemTime, UNIX_EPOCH};
 pub(crate) struct World(PathBuf);

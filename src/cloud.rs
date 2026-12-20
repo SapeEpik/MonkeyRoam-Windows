@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Windows sync roots and metadata-only availability hints.
 use std::{
     os::windows::ffi::OsStrExt,

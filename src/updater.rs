@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! User-initiated updates from the public stable GitHub channel only.
 use crate::{egui, signing};
 const BAD_SIGNATURE: &str =

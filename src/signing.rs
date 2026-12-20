@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Orbit release policy. A detached signature authenticates the complete file,
 //! including PE fields excluded by Authenticode. Neither pin comes from GitHub.
 use sha2::{Digest, Sha256};

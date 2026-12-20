@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Resolve existing SMB paths without probing a share, creating a connection,
 //! or changing permissions. A returned path does not imply access for others.
 use std::path::{Component, Path, PathBuf, Prefix};

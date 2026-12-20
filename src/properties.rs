@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Selection-bound file menu. Invalidate the popup if the listing changes underneath it.
 use super::*;
 use egui::{vec2, Align2, Color32, FontId, Pos2, Sense, Stroke, Ui};

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Window management lives in the same row as Orbit navigation.
 use super::*;
 use egui::{viewport::ResizeDirection as Direction, ViewportCommand as V};

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Selection-scoped playback. Native handles stay on an MTA worker.
 #[path = "video_frames.rs"]
 mod frames;

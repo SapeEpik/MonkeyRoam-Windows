@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 fn main() {
     // Explicitly request the interactive user's permissions even for files named setup.exe.
     println!("cargo:rustc-link-arg-examples=/MANIFEST:EMBED");

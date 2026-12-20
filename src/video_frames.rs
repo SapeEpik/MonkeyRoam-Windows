@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Windows delivers decoded video to a bounded D3D surface. Only the player
 //! thread touches the immediate context. The UI consumes the newest frame.
 use windows::{

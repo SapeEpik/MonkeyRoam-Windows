@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Worker-side Properties operations. Traversal keeps a handle on each parent
 //! while inspecting its children. No enumeration or writes through reparse points.
 use std::{

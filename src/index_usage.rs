@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Direct file totals are stored once per directory. Maintain the drive rollup
 //! when replacing a directory, so Properties never needs a recursive read.
 use super::*;

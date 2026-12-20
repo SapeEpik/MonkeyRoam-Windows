@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Protocol-neutral remote sessions. Only owned requests cross the worker boundary.
 use crate::{
     egui::{self, Context, RichText, Ui},

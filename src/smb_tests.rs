@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Network tests only touch the disposable fixture. Never change host shares,
 //! drive mappings or networking. The optional case needs existing SMB access.
 use super::*;

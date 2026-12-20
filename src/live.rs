@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Background snapshots for visible local panes. Independent of user navigation.
 use super::*;
 use std::time::Duration;

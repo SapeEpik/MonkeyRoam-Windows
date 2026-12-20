@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Windows owns every dialog. This module never writes permissions, chooses
 //! a recipient, edits a share, or launches a command line.
 use std::{

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Read local tags and bounded cover thumbnails on preview and thumbnail workers.
 use eframe::egui;
 use std::path::Path;

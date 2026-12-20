@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Bounded, inert previews. No browser, script engine, URL handler or file reads.
 use crate::view::{accent, ink, muted};
 use eframe::egui::{self, text::LayoutJob, Color32, FontId, RichText, TextFormat, Ui};

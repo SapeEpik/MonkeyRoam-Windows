@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Pointer gestures shared by Details and the four virtualized layouts.
 use super::*;
 

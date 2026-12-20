@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! ZIP operations always write to a fresh sibling and publish without replacement.
 use crate::{model, transfer};
 use std::{

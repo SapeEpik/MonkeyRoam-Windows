@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 *{box-sizing:border-box}
 :root{color-scheme:dark;--line:#ffffff1a;--fg:#f4f6ff;--muted:#b3bed4;--blue:#8de3ff}
 body{margin:0;color:var(--fg);background:radial-gradient(ellipse at 75% 14%,#49367570,transparent 34%),radial-gradient(ellipse at 20% 5%,#173b6d61,transparent 26%),#090e1b;font:16px/1.6 "Segoe UI",system-ui,sans-serif}

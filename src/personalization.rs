@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Live preview is isolated from persisted preferences until Apply.
 use super::*;
 use egui::{vec2, Color32 as C, RichText, Ui};

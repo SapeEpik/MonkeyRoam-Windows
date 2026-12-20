@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Bounded, read-only media inspector. No codec loading, playback or file I/O.
 //! All offsets refer to the supplied prefix. Never allocate from file lengths.
 use eframe::egui;

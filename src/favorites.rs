@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Home and sidebar share a committed list. Editing uses a draft so Cancel is lossless.
 use super::*;
 use std::io::{self, Write};

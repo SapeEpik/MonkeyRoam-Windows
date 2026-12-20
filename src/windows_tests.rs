@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Windows integration tests. No real clipboard reads or writes are performed.
 use crate::{egui, list, shell, transfer, App, Change, Mode, Nav, Policy, Tab, HOME};
 use std::ffi::c_void;

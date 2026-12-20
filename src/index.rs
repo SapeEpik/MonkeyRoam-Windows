@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Per-user name and usage index. The UI never enumerates directories or searches the disk.
 use crate::{egui, model};
 use notify::{event::ModifyKind, EventKind, RecursiveMode, Watcher};

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Shared per-user installation paths and Windows registration.
 use std::{
     ffi::OsString,

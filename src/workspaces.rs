@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! User-named snapshots of navigation state. Never persist pending transfers,
 //! selections, search results or file data in a workspace.
 use crate::{

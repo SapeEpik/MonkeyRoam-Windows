@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Windows.Data.Pdf renders exactly one page per preview request. This runs on
 //! the preview worker, never the UI thread, and never opens a file by name.
 use eframe::egui::ColorImage;
