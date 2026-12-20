@@ -76,7 +76,7 @@ Orbit keeps its search index on your PC. It stores names, paths, sizes and folde
 
 ## Build from source
 
-The [Rust source](src/main.rs) is based on Orbit 0.12.4. This public edition uses the public GitHub release feed without requesting GitHub credentials. It verifies signed updates with the included public keys. The original signed downloads above are unchanged.
+The [Rust source](src/main.rs) is for Orbit 0.12.6 in development. Its About and updates page opens the [license](https://sapeepik.github.io/Orbit-Windows/licensing.html#license) and [branding policy](https://sapeepik.github.io/Orbit-Windows/licensing.html#branding) directly. This public edition uses the public GitHub release feed without requesting GitHub credentials. It verifies signed updates with the included public keys. The original signed downloads above are unchanged.
 
 On Windows, install stable Rust with the MSVC toolchain, Visual Studio Build Tools with **Desktop development with C++**, and the Windows SDK. Run these commands in a Developer PowerShell window.
 

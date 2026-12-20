@@ -118,8 +118,8 @@ fn licensing(ui: &mut Ui) {
         ui.collapsing("Mozilla Public License 2.0 (MPL-2.0)", |ui| {
             ui.label("Orbit’s source code is available under the Mozilla Public License.");
             ui.hyperlink_to(
-                "Source and license",
-                "https://sapeepik.github.io/Orbit-Windows/#license",
+                "Read MPL-2.0 online",
+                "https://sapeepik.github.io/Orbit-Windows/licensing.html#license",
             );
             egui::ScrollArea::vertical()
                 .id_salt("mpl-text")
@@ -135,8 +135,8 @@ fn licensing(ui: &mut Ui) {
         ui.separator();
         ui.collapsing("Orbit branding policy", |ui| {
             ui.hyperlink_to(
-                "Branding policy online",
-                "https://sapeepik.github.io/Orbit-Windows/#branding",
+                "Read the branding policy online",
+                "https://sapeepik.github.io/Orbit-Windows/licensing.html#branding",
             );
             for line in include_str!("../TRADEMARK.md").lines().skip(1) {
                 if let Some(title) = line.strip_prefix("## ") {
@@ -320,7 +320,7 @@ impl App {
                         ui.add_enabled_ui(!self.demo, |ui| e.updater.ui(ui, blocked));
                     }
                     ui.label(
-                        "New in 0.12.4  ·  Manage optional Windows trust for Terminal Monkey.",
+                        "New in 0.12.6  ·  Read the license and branding policy here or online.",
                     );
                     ui.horizontal_wrapped(|ui| {
                         ui.hyperlink_to(
