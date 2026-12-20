@@ -1,30 +1,30 @@
-Privacy policy for Orbit Windows File Manager
+Privacy policy for MonkeyRoam
 Terminal Monkey | Windows desktop editions | 20 December 2026
 
-Orbit runs on your Windows PC. You can use local file management without an Orbit account. Orbit does not send your files, search index or usage analytics to Terminal Monkey. Orbit does not sell personal information or use it for advertising.
+MonkeyRoam runs on your Windows PC. You can use local file management without an MonkeyRoam account. MonkeyRoam does not send your files, search index or usage analytics to Terminal Monkey. MonkeyRoam does not sell personal information or use it for advertising.
 
 Files and previews
-Orbit uses your Windows permissions to read names, paths, sizes, dates, file types and other metadata. It reads file contents for features such as thumbnails, previews, media playback, archives and transfers. Names, file contents and paths can contain personal information. Opening a file in another app, dragging it to another app or copying it to the clipboard can share content or paths with that app or Windows clipboard services.
+MonkeyRoam uses your Windows permissions to read names, paths, sizes, dates, file types and other metadata. It reads file contents for features such as thumbnails, previews, media playback, archives and transfers. Names, file contents and paths can contain personal information. Opening a file in another app, dragging it to another app or copying it to the clipboard can share content or paths with that app or Windows clipboard services.
 
 Search and history
-If you enable indexing, Orbit records names, paths, sizes and folder totals for the locations you select. It does not index file contents. The indexer can continue after you close the main window. You can change the locations, pause indexing or stop it from the system tray. Stopping alone keeps the saved index.
+If you enable indexing, MonkeyRoam records names, paths, sizes and folder totals for the locations you select. It does not index file contents. The indexer can continue after you close the main window. You can change the locations, pause indexing or stop it from the system tray. Stopping alone keeps the saved index.
 
-Orbit stores settings, tabs, favorites, workspaces, shortcuts and file operation history locally. Transfer records can include paths and errors. Orbit normally keeps up to 50 finished jobs. Interrupted jobs and records needed for recovery may remain longer. Undo and recovery can leave backup copies alongside your files, including on shared or synced drives.
+MonkeyRoam stores settings, tabs, favorites, workspaces, shortcuts and file operation history locally. Transfer records can include paths and errors. MonkeyRoam normally keeps up to 50 finished jobs. Interrupted jobs and records needed for recovery may remain longer. Undo and recovery can leave backup copies alongside your files, including on shared or synced drives.
 
 Network connections
 When you access a share, index a network location or connect to a remote server, the service can receive your IP address, account and authentication information, file requests and transferred content. Your cloud sync provider may download or upload files as you access or change them. Windows, Microsoft Store, other apps and remote providers handle data under their own privacy policies.
 
-Saved remote shortcuts can include a server address, username, port, paths, protocol and SSH host fingerprint. Orbit does not save passwords, private key contents or passphrases in these shortcuts. Windows may remember network credentials if you allow it. Prefer SFTP, HTTPS or FTPS. Unencrypted connections can expose credentials and files to others on the network.
+Saved remote shortcuts can include a server address, username, port, paths, protocol and SSH host fingerprint. MonkeyRoam does not save passwords, private key contents or passphrases in these shortcuts. Windows may remember network credentials if you allow it. Prefer SFTP, HTTPS or FTPS. Unencrypted connections can expose credentials and files to others on the network.
 
 Updates
-The GitHub edition contacts GitHub when you check for or download updates. GitHub and its download providers receive normal web request information including your IP address and the requested release or file. The updater identifies the Orbit version and does not require GitHub credentials. Microsoft Store handles updates for the Store edition.
+The GitHub edition contacts GitHub when you check for or download updates. GitHub and its download providers receive normal web request information including your IP address and the requested release or file. The updater identifies the MonkeyRoam version and does not require GitHub credentials. Microsoft Store handles updates for the Store edition.
 
 Your controls
-Use Forget shortcut to remove a saved remote profile. Removing a shortcut does not remove Windows credentials or data on the server. Manage saved Windows credentials in Credential Manager. Use Index locations to change what Orbit scans. To erase the index, stop the indexer, close Orbit and remove the index-v2 folder from Orbit's local data.
+Use Forget shortcut to remove a saved remote profile. Removing a shortcut does not remove Windows credentials or data on the server. Manage saved Windows credentials in Credential Manager. Use Index locations to change what MonkeyRoam scans. To erase the index, stop the indexer, close MonkeyRoam and remove the index-v2 folder from MonkeyRoam's local data.
 
-You can inspect local data in the OrbitFiles folder under your Windows account's local application data. Windows may redirect packaged app data to package storage. The settings file location appears in Settings under About and updates. Orbit relies on Windows account permissions to protect local records. Anyone with access to those files may be able to read them.
+You can inspect local data in the OrbitFiles folder under your Windows account's local application data. Windows may redirect packaged app data to package storage. The settings file location appears in Settings under About and updates. MonkeyRoam relies on Windows account permissions to protect local records. Anyone with access to those files may be able to read them.
 
 Settings and saved records can persist until changed, cleared or removed. Before removing local records, finish transfers and review any backups you need. Windows app reset can erase packaged settings and history. It does not erase files or recovery copies you saved elsewhere. Review those separately.
 
 Contact
-For privacy questions or help managing Orbit data, email orbit@terminalmonkey.sh. Please omit passwords, private files and sensitive paths. We use the information you provide to respond to your request.
+For privacy questions or help managing MonkeyRoam data, email orbit@terminalmonkey.sh. Please omit passwords, private files and sensitive paths. We use the information you provide to respond to your request.

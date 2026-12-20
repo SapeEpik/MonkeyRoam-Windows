@@ -5,7 +5,7 @@ mod settings_blur;
 #[path = "shortcuts.rs"]
 mod shortcuts;
 use egui::{Align, Layout, Rect, UiBuilder};
-const REPO: &str = "https://github.com/SapeEpik/Orbit-Windows";
+const REPO: &str = "https://github.com/SapeEpik/MonkeyRoam-Windows";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const PAGES: [(&str, &str); 11] = [
     ("\u{e713}", "General"),
@@ -119,7 +119,7 @@ fn licensing(ui: &mut Ui) {
             ui.label("Orbit’s source code is available under the Mozilla Public License.");
             ui.hyperlink_to(
                 "Read MPL-2.0 online",
-                "https://sapeepik.github.io/Orbit-Windows/licensing.html#license",
+                "https://github.com/SapeEpik/MonkeyRoam-Windows/blob/main/LICENSE",
             );
             egui::ScrollArea::vertical()
                 .id_salt("mpl-text")
@@ -136,7 +136,7 @@ fn licensing(ui: &mut Ui) {
         ui.collapsing("Orbit branding policy", |ui| {
             ui.hyperlink_to(
                 "Read the branding policy online",
-                "https://sapeepik.github.io/Orbit-Windows/licensing.html#branding",
+                "https://github.com/SapeEpik/MonkeyRoam-Windows/blob/main/TRADEMARK.md",
             );
             for line in include_str!("../TRADEMARK.md").lines().skip(1) {
                 if let Some(title) = line.strip_prefix("## ") {

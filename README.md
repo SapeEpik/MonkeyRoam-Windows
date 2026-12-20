@@ -1,27 +1,29 @@
 <div align="center">
-  <img src="images/orbit.png" width="100" alt="">
-  <h1>Orbit Windows File Manager</h1>
+  <img src="images/monkeyroam.png" width="100" alt="">
+  <h1>MonkeyRoam</h1>
   <p>Browse two folders side by side, search across drives and preview files in place.</p>
   <p><strong>Free for Windows 10 &amp; 11 · x64 and ARM64 · Built in Rust</strong> · <a href="LICENSE">MPL-2.0</a></p>
-  <p><a href="https://sapeepik.github.io/Orbit-Windows/">Visit the website</a> · <a href="#build-from-source">Build from source</a> · <a href="#keyboard-shortcuts">Keyboard shortcuts</a> · <a href="privacy.txt">Privacy</a> · <a href="https://github.com/SapeEpik/Orbit-Windows/issues">Report an issue</a></p>
+  <p><a href="index.html">Website source</a> · <a href="#build-from-source">Build from source</a> · <a href="#keyboard-shortcuts">Keyboard shortcuts</a> · <a href="privacy.txt">Privacy</a> · <a href="https://github.com/SapeEpik/MonkeyRoam-Windows/issues">Report an issue</a></p>
 </div>
 
-## Download Orbit 0.12.6
+## Previous release | Orbit 0.12.6
+
+MonkeyRoam is the new name for Orbit. The screenshots show the development build. The downloads below are from the previous release. Repository access is required while this project is private.
 
 | Windows | x64 · Intel and AMD | ARM64 · Windows on Arm |
 | --- | --- | --- |
-| **Installer** | [Orbit-setup.exe](https://github.com/SapeEpik/Orbit-Windows/releases/download/v0.12.6/Orbit-setup.exe) | [Orbit-arm64-setup.exe](https://github.com/SapeEpik/Orbit-Windows/releases/download/v0.12.6/Orbit-arm64-setup.exe) |
-| **Portable** | [Orbit.exe](https://github.com/SapeEpik/Orbit-Windows/releases/download/v0.12.6/Orbit.exe) | [Orbit-arm64.exe](https://github.com/SapeEpik/Orbit-Windows/releases/download/v0.12.6/Orbit-arm64.exe) |
+| **Installer** | [Orbit-setup.exe](https://github.com/SapeEpik/MonkeyRoam-Windows/releases/download/v0.12.6/Orbit-setup.exe) | [Orbit-arm64-setup.exe](https://github.com/SapeEpik/MonkeyRoam-Windows/releases/download/v0.12.6/Orbit-arm64-setup.exe) |
+| **Portable** | [Orbit.exe](https://github.com/SapeEpik/MonkeyRoam-Windows/releases/download/v0.12.6/Orbit.exe) | [Orbit-arm64.exe](https://github.com/SapeEpik/MonkeyRoam-Windows/releases/download/v0.12.6/Orbit-arm64.exe) |
 
-Choose **Installer** for a Start menu shortcut or **Portable** to run Orbit directly. Both editions save preferences locally. If you’re unsure, check **Settings → System → About → System type** in Windows.
+Choose **Installer** for a Start menu shortcut or **Portable** to run the app directly. Both editions save preferences locally. If you’re unsure, check **Settings → System → About → System type** in Windows.
 
-These builds are signed with Terminal Monkey’s private code-signing certificate. Windows may show a SmartScreen warning. Installing the certificate is optional and affects all users of the PC. You can decline it and still use Orbit and its signed updates.
+These builds are signed with Terminal Monkey’s private code-signing certificate. Windows may show a SmartScreen warning. Installing the certificate is optional and affects all users of the PC. You can decline it and still use MonkeyRoam and its signed updates.
 
-[SHA-256 checksums](https://github.com/SapeEpik/Orbit-Windows/releases/download/v0.12.6/SHA256SUMS.txt) · [Privacy](https://github.com/SapeEpik/Orbit-Windows/blob/main/privacy.txt) · [Report a problem](https://github.com/SapeEpik/Orbit-Windows/issues/new)
+[SHA-256 checksums](https://github.com/SapeEpik/MonkeyRoam-Windows/releases/download/v0.12.6/SHA256SUMS.txt) · [Privacy](https://github.com/SapeEpik/MonkeyRoam-Windows/blob/main/privacy.txt) · [Report a problem](https://github.com/SapeEpik/MonkeyRoam-Windows/issues/new)
 
-[Release notes and verification instructions](https://github.com/SapeEpik/Orbit-Windows/releases/tag/v0.12.6) · Windows 10 version 2004 or later and Windows 11
+[Release notes and verification instructions](https://github.com/SapeEpik/MonkeyRoam-Windows/releases/tag/v0.12.6) · Windows 10 version 2004 or later and Windows 11
 
-![Orbit Home showing favorites, cloud locations and drive usage](images/preview.png)
+![MonkeyRoam Home showing favorites, cloud locations and drive usage](images/preview.png)
 
 ## A quick tour
 
@@ -72,17 +74,17 @@ These builds are signed with Terminal Monkey’s private code-signing certificat
 
 ## Privacy and indexing
 
-Orbit keeps its search index on your PC. It stores names, paths, sizes and folder totals. The tray icon lets you pause or stop indexing after the main window closes. Stopping the indexer keeps the saved index. See the [privacy policy](privacy.txt) for controls, storage locations and cleanup instructions.
+MonkeyRoam keeps its search index on your PC. It stores names, paths, sizes and folder totals. The tray icon lets you pause or stop indexing after the main window closes. Stopping the indexer keeps the saved index. See the [privacy policy](privacy.txt) for controls, storage locations and cleanup instructions.
 
 ## Build from source
 
-The [Rust source](src/main.rs) is for Orbit 0.12.6. Its About and updates page opens the [license](https://sapeepik.github.io/Orbit-Windows/licensing.html#license) and [branding policy](https://sapeepik.github.io/Orbit-Windows/licensing.html#branding) directly. This public edition uses the public GitHub release feed without requesting GitHub credentials. It verifies signed updates with the included public keys.
+The [Rust source](src/main.rs) is based on Orbit 0.12.6. This branch points to the renamed repository. See the [license](LICENSE) and [branding policy](TRADEMARK.md). The updater verifies signed releases, but cannot fetch private releases anonymously.
 
 On Windows, install stable Rust with the MSVC toolchain, Visual Studio Build Tools with **Desktop development with C++**, and the Windows SDK. Run these commands in a Developer PowerShell window.
 
 ```powershell
-git clone https://github.com/SapeEpik/Orbit-Windows.git
-cd Orbit-Windows
+git clone https://github.com/SapeEpik/MonkeyRoam-Windows.git
+cd MonkeyRoam-Windows
 cargo test --release --locked --bin Orbit
 cargo build --release --locked --bin Orbit
 .\target\release\Orbit.exe
@@ -94,12 +96,12 @@ Explore the [Cargo manifest](Cargo.toml), [application modules](src/), [updater]
 
 ## License and branding
 
-Orbit’s source code is licensed under the [Mozilla Public License 2.0 (MPL-2.0)](LICENSE). You can use, modify and distribute the code, including commercially. If you distribute a build, tell recipients where to get the corresponding MPL-covered source, including your changes to covered files. Keep the required notices intact.
+MonkeyRoam’s source code is licensed under the [Mozilla Public License 2.0 (MPL-2.0)](LICENSE). You can use, modify and distribute the code, including commercially. If you distribute a build, tell recipients where to get the corresponding MPL-covered source, including your changes to covered files. Keep the required notices intact.
 
-The [branding policy](TRADEMARK.md) covers the Orbit name, planet logo and Terminal Monkey identity. You can share unchanged official releases with their branding intact. Give distributed forks a distinct name and icon. Third-party components retain their own licenses.
+The [branding policy](TRADEMARK.md) covers the MonkeyRoam name, frosted folder logo and Terminal Monkey identity. You can share unchanged official releases with their branding intact. Give distributed forks a distinct name and icon. Third-party components retain their own licenses.
 
 ## Support
 
-[Report a bug or suggest a feature](https://github.com/SapeEpik/Orbit-Windows/issues/new). Include your Windows version, Orbit version and steps to reproduce the problem. Issues are public. Remove private paths, filenames, account details and credentials before posting.
+[Report a bug or suggest a feature](https://github.com/SapeEpik/MonkeyRoam-Windows/issues/new). Include your Windows version, MonkeyRoam version and steps to reproduce the problem. Remove private paths, filenames, account details and credentials before posting.
 
 For privacy questions, security concerns or private support, email [orbit@terminalmonkey.sh](mailto:orbit@terminalmonkey.sh).

@@ -29,7 +29,7 @@ use windows::{
 
 type Result<T> = std::result::Result<T, String>;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const API: &str = "https://api.github.com/repos/SapeEpik/Orbit-Windows/releases";
+const API: &str = "https://api.github.com/repos/SapeEpik/MonkeyRoam-Windows/releases";
 #[cfg(target_arch = "aarch64")]
 const ASSET: &str = "Orbit-arm64.exe";
 #[cfg(target_arch = "x86_64")]
