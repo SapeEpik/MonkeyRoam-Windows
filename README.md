@@ -3,7 +3,7 @@
   <h1>Orbit Windows File Manager</h1>
   <p>Browse two folders side by side, search across drives and preview files in place.</p>
   <p><strong>Free for Windows 10 &amp; 11 · x64 and ARM64 · Built in Rust</strong></p>
-  <p><a href="https://sapeepik.github.io/Orbit-Windows/">Visit the website</a> · <a href="#keyboard-shortcuts">Keyboard shortcuts</a> · <a href="privacy.txt">Privacy</a> · <a href="https://github.com/SapeEpik/Orbit-Windows/issues">Report an issue</a></p>
+  <p><a href="https://sapeepik.github.io/Orbit-Windows/">Visit the website</a> · <a href="#build-from-source">Build from source</a> · <a href="#keyboard-shortcuts">Keyboard shortcuts</a> · <a href="privacy.txt">Privacy</a> · <a href="https://github.com/SapeEpik/Orbit-Windows/issues">Report an issue</a></p>
 </div>
 
 ## Download Orbit 0.12.4
@@ -73,6 +73,24 @@ These builds are signed with Terminal Monkey’s private code-signing certificat
 ## Privacy and indexing
 
 Orbit keeps its search index on your PC. It stores names, paths, sizes and folder totals. The tray icon lets you pause or stop indexing after the main window closes. Stopping the indexer keeps the saved index. See the [privacy policy](privacy.txt) for controls, storage locations and cleanup instructions.
+
+## Build from source
+
+The [Rust source](src/main.rs) is based on Orbit 0.12.4. This public edition uses the public GitHub release feed without requesting GitHub credentials. It verifies signed updates with the included public keys. The original signed downloads above are unchanged.
+
+On Windows, install stable Rust with the MSVC toolchain, Visual Studio Build Tools with **Desktop development with C++**, and the Windows SDK. Run these commands in a Developer PowerShell window.
+
+```powershell
+git clone https://github.com/SapeEpik/Orbit-Windows.git
+cd Orbit-Windows
+cargo test --release --locked --bin Orbit
+cargo build --release --locked --bin Orbit
+.\target\release\Orbit.exe
+```
+
+For ARM64 cross-compilation, install the ARM64 MSVC tools and a compatible C compiler for native dependencies. Add the target with `rustup target add aarch64-pc-windows-msvc` and pass `--target aarch64-pc-windows-msvc` to the build command.
+
+Explore the [Cargo manifest](Cargo.toml), [application modules](src/), [updater](src/updater.rs) and [signature verification](src/signing.rs). Local builds are unsigned. This snapshot excludes publisher signing tools, private keys and Microsoft Store submission files.
 
 ## Support
 

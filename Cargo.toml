@@ -1,0 +1,48 @@
+[package]
+name = "orbit"
+version = "0.12.4"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "Orbit"
+path = "src/main.rs"
+
+[dependencies]
+ring = "0.17.14"
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation","Win32_Security_Cryptography","Win32_Security_WinTrust","Win32_Security_Cryptography_Catalog","Win32_Security_Cryptography_Sip"] }
+memchr = "2"
+russh = { version = "0.66.2", default-features = false, features = ["ring", "cipher-aes-ctr", "cipher-aes-gcm", "kex-ecdh", "key-ecdsa", "key-rsa", "key-encryption"] }
+russh-sftp = "4.0.0"
+tokio = { version = "1", features = ["rt-multi-thread","net","time","io-util","sync","macros"] }
+reqwest = {version="0.12",default-features=false,features=["blocking","rustls-tls-native-roots"]}
+roxmltree = "0.21"
+percent-encoding = "2.3"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"
+zeroize = "1"
+
+eframe = { version = "0.31.1", default-features = false, features = ["default_fonts","glow"] }
+image = { version = "0.25", default-features = false, features = ["jpeg","png","bmp","gif","ico","webp"] }
+chrono = { version="0.4", default-features=false, features=["clock"] }
+windows = { version = "0.58", features = ["Storage_FileProperties","Media_Playback","Media_Core","Graphics_DirectX_Direct3D11","Win32_System_WinRT_Direct3D11","Win32_Graphics_Direct3D","Win32_Graphics_Direct3D11","Win32_Graphics_Dxgi_Common","Storage_Provider","Win32_UI_Accessibility","Win32_System_LibraryLoader","Win32_System_Registry","Win32_System_Ole","Win32_System_SystemServices","Win32_System_Com_StructuredStorage","Win32_Security","Win32_Security_Authorization","Win32_NetworkManagement_NetManagement","Win32_System_SystemInformation","Win32_System_Threading","Win32_Graphics_Gdi","Data_Pdf","Storage_Streams","Foundation","Foundation_Collections","Win32_System_WinRT","Win32_NetworkManagement_WNet","Win32_UI_Shell","Win32_System_Com","Win32_UI_Shell_Common","Win32_UI_WindowsAndMessaging","Win32_UI_Input_KeyboardAndMouse","Win32_Foundation","Win32_System_DataExchange","Win32_System_Memory","Win32_Storage_FileSystem","Win32_Storage_Vhd","Win32_System_Ioctl","Win32_UI_Shell_PropertiesSystem","Win32_Storage_CloudFilters","Win32_System_IO","Win32_UI_HiDpi"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+raw-window-handle = "0.6"
+zip = { version = "2.4.2", default-features = false, features = ["deflate-flate2","flate2"] }
+notify = { version = "8", default-features = false }
+
+[build-dependencies]
+image = { version="0.25", default-features=false, features=["png"] }
+winresource = "0.1"
+
+[profile.release]
+strip = true
+
+
+[features]
+capture = []
+
+[dev-dependencies]
+rcgen = "0.13"

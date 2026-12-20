@@ -1,0 +1,55 @@
+Navigation
+Alt+Left  Go back
+Alt+Right  Go forward
+Alt+Up  Parent folder
+Ctrl+L  Focus address bar
+F5  Refresh folder
+Ctrl+Shift+M  Network locations
+Ctrl+Shift+B  Manage favorites
+
+Tabs and panes
+Ctrl+T  New tab
+Ctrl+W  Close tab
+Ctrl+Enter  Open selected folder in a new tab
+Ctrl+Click  Open drive in a new tab
+Ctrl+D  Toggle split view
+Ctrl+Shift+D  Compare folders
+Ctrl+Shift+L  Link or unlink panes
+
+Files and folders
+Ctrl+Shift+N  New folder
+F2  Rename
+Ctrl+Shift+R  Batch rename
+Alt+Enter  Properties
+Delete  Move to Recycle Bin
+Shift+Delete  Delete permanently after confirmation
+
+Clipboard and Shelf
+Ctrl+C  Copy
+Ctrl+X  Cut
+Ctrl+V  Paste
+Ctrl+Shift+A  Add to Shelf
+Ctrl+Shift+S  Open Shelf
+Ctrl+Shift+W  Saved workspaces
+
+Search and commands
+Ctrl+F  Filter current folder
+Ctrl+Shift+F  Search subfolders
+Ctrl+P  Indexed search across local drives
+Ctrl+K  Command palette
+Ctrl+Shift+P  Command palette
+Type  Jump to name after selecting an item. Repeat a letter to cycle.
+
+Preview and Quick Look
+Space  Toggle preview
+F3  Toggle Quick Look
+Left  Previous file in Quick Look
+Right  Next file in Quick Look
+Esc  Close Quick Look
+
+Interface and settings
+Ctrl+,  Settings and personalization
+Ctrl+Tab  Next settings category
+Ctrl+Enter  Apply settings
+Ctrl+B  Toggle sidebar
+F11  Toggle focus mode
