@@ -8,7 +8,7 @@
 <meta name="description" content="Explore MonkeyRoam, a free Windows file manager with split panes, indexed search, workspaces and media previews. See screenshots and keyboard shortcuts.">
 <meta name="theme-color" content="#090e1b">
 <meta property="og:title" content="MonkeyRoam">
-<meta property="og:description" content="Browse two folders side by side, collect files on the Shelf and search across drives.">
+<meta property="og:description" content="Search across drives with a local index. See how MonkeyRoam found one match among a million sample filenames in memory.">
 <link rel="icon" href="images/monkeyroam.png" type="image/png">
 <link rel="stylesheet" href="site.css">
 <script defer src="tour.js"></script>
@@ -24,6 +24,7 @@
 <div class="eyebrow"><span class="win" aria-hidden="true"></span>Windows 10 &amp; 11</div>
 <h1>MonkeyRoam<span>File manager for Windows</span></h1>
 <p>Keep two folders open side by side. Find files across drives and preview them without leaving your workspace.</p>
+<a class="speed-link" href="#performance"><strong>2.35 ms</strong><span>Median lookup across 1 million indexed sample filenames in memory ↓</span></a>
 <div class="actions"><a class="primary" href="https://apps.microsoft.com/detail/9NTH6H3X3V4Z">Get it from Microsoft Store ↗</a><a href="#download">GitHub downloads ↓</a></div>
 <div class="availability"><i></i>Version 0.18.0</div><small>Free &nbsp; · &nbsp; x64 and ARM64 &nbsp; · &nbsp; Built in Rust</small>
 </div>
@@ -50,6 +51,17 @@
 <figure hidden id="commands"><a href="images/commands.png" aria-label="Enlarge Commands screenshot"><img loading="lazy" alt="MonkeyRoam Commands" src="images/commands.png"><b aria-hidden="true">⤢</b></a><figcaption>Find a command by name or keyboard shortcut.</figcaption></figure>
 <noscript><p><a href="images/preview.png">Home</a> <a href="images/indexed.png">Search</a> <a href="images/folder-views.png">Files</a> <a href="images/appearance.png">Appearance</a> <a href="images/archives.png">Archives</a> <a href="images/monkeyhome.png">MonkeyHome</a> <a href="images/shelf.png">Shelf</a> <a href="images/info.png">Quick Look</a> <a href="images/commands.png">Commands</a> </p></noscript>
 </div></section>
+<section id="performance" aria-labelledby="speed-title">
+<div class="eyebrow">Performance · 0.18.0</div>
+<h2 id="speed-title">One match in a million.</h2>
+<div class="grid timings">
+<article><h3>Search the index</h3><strong>2.35 ms</strong><p>Find one PDF among a million synthetic filenames already in memory.</p></article>
+<article><h3>Scan a folder</h3><strong>12.54 ms</strong><p>Read names and metadata for 10,000 empty files in one folder on disk.</p></article>
+<article><h3>Reuse the index</h3><strong>9.95 ms</strong><p>Reload the saved index for those 10,000 files with a warm cache.</p></article>
+</div>
+<p class="benchmark-note">Median engine times over 11 runs on one Windows x64 PC, excluding the interface. <a href="https://github.com/SapeEpik/MonkeyRoam-Windows/blob/main/PERFORMANCE.md">See every run and repeat the tests ↗</a></p>
+<p>Press <kbd>Ctrl+P</kbd> to search across indexed drives. MonkeyRoam also remembers folder sizes, so you can see what takes up space without waiting for another scan. In <strong>Settings → Performance</strong>, limit folder reads or turn on Battery saver to ease background work when you unplug.</p>
+</section>
 <section id="download">
 <div class="eyebrow">Windows 10 &amp; 11 · Free</div><h2>MonkeyRoam 0.18.0</h2>
 <p>Browse archives in tabs, import photos from a connected phone or camera, and arrange Home around the folders you use most.</p>

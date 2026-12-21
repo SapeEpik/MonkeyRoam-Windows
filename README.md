@@ -2,6 +2,7 @@
   <img src="images/monkeyroam.png" width="100" alt="">
   <h1>MonkeyRoam</h1>
   <p>Browse two folders side by side, search across drives and preview files in place.</p>
+  <p><strong>One match in a million.</strong> A <a href="#performance">2.35 ms median lookup</a> across one million indexed sample filenames in memory.</p>
   <p><strong>Free for Windows 10 &amp; 11 · x64 and ARM64 · Built in Rust</strong> · <a href="LICENSE">MPL-2.0</a></p>
   <p><a href="https://sapeepik.github.io/MonkeyRoam-Windows/">Website</a> · <a href="#build-from-source">Build from source</a> · <a href="#keyboard-shortcuts">Keyboard shortcuts</a> · <a href="privacy.txt">Privacy</a> · <a href="https://github.com/SapeEpik/MonkeyRoam-Windows/issues">Report an issue</a></p>
 </div>
@@ -71,6 +72,20 @@ GitHub downloads keep the Orbit filenames for updater compatibility. Terminal Mo
 | <kbd>Ctrl+Shift+A</kbd> | Add to Shelf |
 | <kbd>Ctrl+Shift+S</kbd> | Open Shelf |
 | <kbd>Ctrl+Shift+W</kbd> | Open saved workspaces |
+
+## Performance
+
+Press **Ctrl+P** to search across indexed drives. MonkeyRoam reuses the local index for filename searches and folder sizes, so opening a folder can show its indexed totals without scanning every subfolder again.
+
+| What we measured in 0.18.0 | Median of 11 runs |
+| --- | ---: |
+| Find one PDF among 1,000,000 synthetic filenames in memory | **2.35 ms** |
+| Scan a folder of 10,000 empty files on disk | **12.54 ms** |
+| Reload the saved index for those 10,000 files with a warm cache | **9.95 ms** |
+
+These are engine timings on one Windows x64 PC. They exclude interface rendering. Hardware, cache state and the number of matches affect results. [See the setup, all 11 runs and instructions to repeat the tests](PERFORMANCE.md).
+
+In **Settings → Performance**, limit folder reads per second, skip build folders or enable **Battery saver** to reduce background scanning when unplugged. **Adaptive indexing** slows scans when folders take longer to read.
 
 ## Privacy and indexing
 

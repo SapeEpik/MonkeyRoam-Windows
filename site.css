@@ -15,6 +15,14 @@ a:hover,button:hover,summary:hover{color:white;text-decoration:underline}
 section{padding:72px 0;border-bottom:1px solid var(--line)}
 .hero,.detail{display:grid;align-items:center;gap:5%;grid-template-columns:37% 58%}
 .hero{padding:clamp(48px,6vw,88px) 0}
+.speed-link{display:flex;align-items:center;gap:14px;margin-top:20px;text-decoration:none;line-height:1.4;font-size:14px;max-width:430px}
+.speed-link strong,.timings strong{color:var(--blue);font-size:clamp(28px,2.4vw,36px);letter-spacing:-.04em;white-space:nowrap}
+.speed-link span{border-left:1px solid #8de3ff55;padding-left:14px;color:var(--fg)}
+.timings strong{display:block;font-size:clamp(36px,4vw,54px);line-height:1.25;margin-top:8px}
+.timings article:nth-child(2) strong{color:#c4aeff}
+.timings article:nth-child(3) strong{color:#75ebd2}
+.benchmark-note{font-size:14px}
+@media(max-width:420px){.speed-link{display:block}.speed-link span{display:block;padding:0;border:0}}
 .eyebrow{color:var(--blue);text-transform:uppercase;font:600 12px/1.5 "Segoe UI",system-ui,sans-serif;letter-spacing:2px;gap:10px}
 .win{width:15px;height:15px;background:linear-gradient(90deg,transparent 45%,#132444 45% 55%,transparent 55%),linear-gradient(transparent 45%,#132444 45% 55%,transparent 55%),var(--blue)}
 h1,h2,h3{line-height:1.13;margin:0;letter-spacing:-.045em}
