@@ -28,7 +28,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:clamp(14px,1.5vw,16px)/1.7 
 <body>
 <header><nav aria-label="Documents">
 <a class="brand" href="index.html" aria-label="Back to MonkeyRoam"><img src="images/monkeyroam.png" width="36" height="36" alt="">MonkeyRoam</a>
-<a href="index.html#download">Windows builds</a></nav></header><main>
+<a href="index.html#download">Downloads</a></nav></header><main>
 <section class="introduction"><div class="eyebrow">Release notes</div><h1>MonkeyRoam 0.18.0</h1>
 <p>MonkeyRoam is the new name for Orbit. Existing settings, history and indexes carry over.</p>
 </section><section><h2>What changed</h2>
@@ -41,7 +41,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:clamp(14px,1.5vw,16px)/1.7 
 <p><a href="index.html#download">See installer and portable filenames for x64 and ARM64 →</a></p>
 <p>Check Settings → System → About → System type. The original filenames keep signed updates compatible. The installer adds a Start menu shortcut. For portable use, save the app in a writable folder.</p>
 </section><section><h2>Verification</h2>
-<p>Run Get-FileHash .\Orbit.exe -Algorithm SHA256 in PowerShell, substituting your filename, and compare the result with SHA256SUMS.txt. The updater verifies detached signatures and the embedded signature. Terminal Monkey uses a private certificate. Windows may block a download. Leave Windows protections enabled.</p>
+<p>Run Get-FileHash .\Orbit.exe -Algorithm SHA256 in PowerShell, substituting your filename, and compare the result with <a href="https://github.com/SapeEpik/MonkeyRoam-Windows/releases/download/v0.18.0/SHA256SUMS.txt">SHA256SUMS.txt</a>. The updater verifies detached signatures and the embedded signature. Terminal Monkey uses a private certificate. Windows may block a download. Leave Windows protections enabled.</p>
 </section><section><h2>Testing and limits</h2>
 <p>The ARM64 build was cross-compiled. Live testing on ARM64 hardware is pending. Device features depend on Windows drivers and file transfer permissions. Media support depends on installed codecs. Back up files before testing changes to archives or transfers.</p>
 </section></main></body></html>

@@ -3,19 +3,21 @@
   <h1>MonkeyRoam</h1>
   <p>Browse two folders side by side, search across drives and preview files in place.</p>
   <p><strong>Free for Windows 10 &amp; 11 · x64 and ARM64 · Built in Rust</strong> · <a href="LICENSE">MPL-2.0</a></p>
-  <p><a href="index.html">Website source</a> · <a href="#build-from-source">Build from source</a> · <a href="#keyboard-shortcuts">Keyboard shortcuts</a> · <a href="privacy.txt">Privacy</a> · <a href="https://github.com/SapeEpik/MonkeyRoam-Windows/issues">Report an issue</a></p>
+  <p><a href="https://sapeepik.github.io/MonkeyRoam-Windows/">Website</a> · <a href="#build-from-source">Build from source</a> · <a href="#keyboard-shortcuts">Keyboard shortcuts</a> · <a href="privacy.txt">Privacy</a> · <a href="https://github.com/SapeEpik/MonkeyRoam-Windows/issues">Report an issue</a></p>
 </div>
 
-## MonkeyRoam 0.18.0 · Private preview
+## Download MonkeyRoam 0.18.0
 
-The Microsoft Store edition is in certification. The [GitHub releases](https://github.com/SapeEpik/MonkeyRoam-Windows/releases) page lists drafts for maintainers. Drafts are excluded from automatic updates. See the [release notes and verification steps](RELEASE.md).
+[Get MonkeyRoam from Microsoft Store](https://apps.microsoft.com/detail/9NTH6H3X3V4Z) for Store-managed updates, or choose a standalone build below.
+
+[Release notes](https://github.com/SapeEpik/MonkeyRoam-Windows/releases/tag/v0.18.0) · [SHA-256 checksums](https://github.com/SapeEpik/MonkeyRoam-Windows/releases/download/v0.18.0/SHA256SUMS.txt) · [Verification steps](RELEASE.md#verification)
 
 | Windows | x64 · Intel and AMD | ARM64 · Windows on Arm |
 | --- | --- | --- |
-| Installer | `Orbit-setup.exe` | `Orbit-arm64-setup.exe` |
-| Portable | `Orbit.exe` | `Orbit-arm64.exe` |
+| Installer | [Orbit-setup.exe](https://github.com/SapeEpik/MonkeyRoam-Windows/releases/download/v0.18.0/Orbit-setup.exe) | [Orbit-arm64-setup.exe](https://github.com/SapeEpik/MonkeyRoam-Windows/releases/download/v0.18.0/Orbit-arm64-setup.exe) |
+| Portable | [Orbit.exe](https://github.com/SapeEpik/MonkeyRoam-Windows/releases/download/v0.18.0/Orbit.exe) | [Orbit-arm64.exe](https://github.com/SapeEpik/MonkeyRoam-Windows/releases/download/v0.18.0/Orbit-arm64.exe) |
 
-The GitHub filenames preserve updater compatibility. Check **Settings → System → About → System type** to identify your architecture. The installer adds a Start menu shortcut. The portable app runs from a writable folder. Both keep your local preferences.
+GitHub downloads keep the Orbit filenames for updater compatibility. Terminal Monkey signs them with a private certificate. If Windows blocks installation, use the Microsoft Store edition. Check **Settings → System → About → System type** to identify your architecture. The installer adds a Start menu shortcut. The portable app runs from a writable folder. Both keep your local preferences.
 
 ![MonkeyRoam Home showing favorites, cloud locations and drive usage](images/preview.png)
 
